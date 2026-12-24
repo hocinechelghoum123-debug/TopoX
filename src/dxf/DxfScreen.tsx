@@ -12,7 +12,9 @@ import {
   Download, Eraser, Eye, EyeOff, FileDown, FileImage, FlaskConical, Focus,
   History, Layers, LoaderCircle, MapPin, Maximize2, Ruler, Save, Search,
   Shapes, Share2, Snowflake, Sun, Trash2, Triangle, Undo2, Upload,
-  X as XIcon, ZoomIn, ZoomOut,
+  X as XIcon,
+  Circle, FlipHorizontal2, Minus, MousePointer2, Move, PenTool, Pentagon,
+  Plus, RotateCw, Scaling, Spline, Square, StickyNote, Waypoints,
 } from "lucide-react";
 import { api } from "../api";
 
@@ -56,7 +58,7 @@ const PALETTE = ["#0B5D3B", "#F5C400", "#16a34a", "#2563eb", "#dc2626", "#0891b2
 type View = DxfView;
 const ASPECT = 4 / 3; // preview width / height
 
-function fitView(drawing: DxfDrawing): View {
+function fitView(drawing: DxfDrawing, aspect: number = ASPECT): View {
   // Robust bounds: one stray entity far from the plan must not zoom the
   // preview out until the drawing is an invisible speck (silent blank).
   const fit = robustFitBounds(drawing.entities);
@@ -65,7 +67,7 @@ function fitView(drawing: DxfDrawing): View {
     ?? { minE: 0, minN: 0, maxE: 100, maxN: 100 };
   const w = Math.max(b.maxE - b.minE, 1);
   const h = Math.max(b.maxN - b.minN, 1);
-  const viewW = Math.max(w, h * ASPECT) * 1.15;
+  const viewW = Math.max(w, h * aspect) * 1.15;
   const cx = (b.minE + b.maxE) / 2;
   const cy = (b.minN + b.maxN) / 2;
   return {
@@ -77,12 +79,12 @@ function fitView(drawing: DxfDrawing): View {
 
 /** Frame the WHOLE drawing (full entity bounds, no outlier trim) —
  * the blank-preview recovery path when the robust fit framed nothing. */
-function fitAllView(drawing: DxfDrawing): View {
+function fitAllView(drawing: DxfDrawing, aspect: number = ASPECT): View {
   const b = drawing.bounds ?? robustFitBounds(drawing.entities)?.bounds
     ?? { minE: 0, minN: 0, maxE: 100, maxN: 100 };
   const w = Math.max(b.maxE - b.minE, 1);
   const h = Math.max(b.maxN - b.minN, 1);
-  const viewW = Math.max(w, h * ASPECT) * 1.1;
+  const viewW = Math.max(w, h * aspect) * 1.1;
   return {
     cx: (b.minE + b.maxE) / 2,
     cy: (b.minN + b.maxN) / 2,
@@ -135,10 +137,41 @@ function withDeadline<T>(promise: Promise<T>, ms: number, label: string): Promis
 
 type MeasureMode = "none" | "distance" | "polygon" | "angle" | "coord" | "note";
 
+// Mini-CAD style reader chrome: slim right toolbar, floating tool
+// panels, and markup shapes drawn over the plan (the source file is
+// never modified; shapes persist per file name on-device).
+type CadPanel = "pick" | "draw" | "edit" | "measure" | "annotate" | "layers" | "notes";
+type DrawKind = "point" | "line" | "polyline" | "polygon" | "rect" | "circle" | "arc";
+interface MarkupShape {
+  id: string;
+  kind: DrawKind;
+  points: { e: number; n: number }[];
+}
+const MARKUP_KEY = "topox-cad-markup-v1";
+function loadMarkup(fileName: string): MarkupShape[] {
+  try {
+    const all = JSON.parse(window.localStorage.getItem(MARKUP_KEY) ?? "{}") as Record<string, unknown>;
+    const value = all[fileName];
+    if (!Array.isArray(value)) return [];
+    return value.filter((v): v is MarkupShape =>
+      !!v && typeof v === "object"
+      && typeof (v as MarkupShape).id === "string"
+      && Array.isArray((v as MarkupShape).points)).slice(0, 200);
+  } catch { return []; }
+}
+function saveMarkup(fileName: string, shapes: MarkupShape[]) {
+  try {
+    const all = JSON.parse(window.localStorage.getItem(MARKUP_KEY) ?? "{}") as Record<string, unknown>;
+    if (shapes.length) all[fileName] = shapes; else delete all[fileName];
+    window.localStorage.setItem(MARKUP_KEY, JSON.stringify(all));
+  } catch { /* storage unavailable */ }
+}
+
 /** Fit a view around an entity set (Model or one Layout). */
 function fitEntities(
   entities: DxfEntity[],
   bounds: DxfDrawing["bounds"],
+  aspect: number = ASPECT,
 ): View {
   const fit = robustFitBounds(entities);
   const b = fit?.bounds ?? bounds ?? { minE: 0, minN: 0, maxE: 100, maxN: 100 };
@@ -147,7 +180,7 @@ function fitEntities(
   return {
     cx: (b.minE + b.maxE) / 2,
     cy: (b.minN + b.maxN) / 2,
-    w: Math.max(w, h * ASPECT) * 1.15,
+    w: Math.max(w, h * aspect) * 1.15,
   };
 }
 
@@ -271,6 +304,14 @@ export function DxfScreen({
   const [dragOver, setDragOver] = useState(false);
   const [layerQuery, setLayerQuery] = useState("");
   const [measureMode, setMeasureMode] = useState<MeasureMode>("none");
+  // CAD stage chrome: open toolbar panel, markup drawing, live aspect.
+  const [panel, setPanel] = useState<CadPanel | null>(null);
+  const [drawKind, setDrawKind] = useState<DrawKind | null>(null);
+  const [draftPts, setDraftPts] = useState<{ e: number; n: number }[]>([]);
+  const [shapes, setShapes] = useState<MarkupShape[]>([]);
+  const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
+  const [aspect, setAspect] = useState(ASPECT);
+  const aspectRef = useRef(ASPECT);
   const [measurePts, setMeasurePts] = useState<MeasurePoint[]>([]);
   // FastView-style reader state: Model/Layout space, recent files,
   // note pins, found-text highlight, saved-measurement feedback.
@@ -325,6 +366,24 @@ export function DxfScreen({
     );
     return () => window.clearInterval(id);
   }, [busy]);
+
+  // The CAD stage fills the screen width and most of its height in
+  // both orientations, so the view aspect follows the real stage size.
+  useEffect(() => {
+    const el = previewRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        aspectRef.current = r.width / r.height;
+        setAspect(r.width / r.height);
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [drawing]);
 
   const log = (msg: string) => {
     const next = [...diagRef.current, { at: diagTime(), msg }].slice(-80);
@@ -402,6 +461,10 @@ export function DxfScreen({
     return () => window.clearTimeout(id);
   }, [pins, pinnedMeasurements, pdfPins, fileName, currentLibraryId]);
 
+  useEffect(() => {
+    if (fileName) saveMarkup(fileName, shapes);
+  }, [shapes, fileName]);
+
   const points = useMemo(
     () => (drawing ? extractPoints(drawing, includeVertices) : []),
     [drawing, includeVertices],
@@ -431,12 +494,12 @@ export function DxfScreen({
   );
   const viewportCount = useMemo(() => {
     if (!drawing) return 0;
-    const viewH = view.w / ASPECT;
+    const viewH = view.w / aspect;
     return countEntitiesInRect(shownEntities, bboxes, {
       minE: view.cx - view.w / 2, maxE: view.cx + view.w / 2,
       minN: view.cy - viewH / 2, maxN: view.cy + viewH / 2,
     }, hidden);
-  }, [drawing, shownEntities, bboxes, view, hidden]);
+  }, [drawing, shownEntities, bboxes, view, hidden, aspect]);
   const layerColor = useMemo(() => {
     const map = new Map<string, string>();
     drawing?.layers.forEach((l, i) => {
@@ -586,7 +649,12 @@ export function DxfScreen({
     setPdfPins(annotations.pdfPins);
     setPicking(null);
     setLayerQuery("");
-    setView(fitView(parsed));
+    setPanel(null);
+    setDrawKind(null);
+    setDraftPts([]);
+    setShapes(loadMarkup(name));
+    setSelectedShapeId(null);
+    setView(fitView(parsed, aspectRef.current));
     // Recent-files list (fast reopen): name/size/date of every file
     // that actually opened, newest first.
     const meta = metaRef.current;
@@ -924,7 +992,7 @@ export function DxfScreen({
       blankRecoveryRef.current += 1;
       log(t("المعاينة فارغة — استرجاع تلقائي: إظهار كل الطبقات وملاءمة الملف كله وخطوط أسمك"));
       setHidden(new Set());
-      setView(fitAllView(drawing));
+      setView(fitAllView(drawing, aspectRef.current));
       setStrokeBoost(3);
       setRecovered(true);
       pendingBlankCheckRef.current = true; // verify the recovery draw
@@ -1038,7 +1106,7 @@ export function DxfScreen({
   // ----- Measure tools -----
   const toPlan = (clientX: number, clientY: number, rect: DOMRect): MeasurePoint => {
     const e = view.cx + ((clientX - rect.left) / rect.width - 0.5) * view.w;
-    const n = view.cy - ((clientY - rect.top) / rect.height - 0.5) * (view.w / ASPECT);
+    const n = view.cy - ((clientY - rect.top) / rect.height - 0.5) * (view.w / (rect.width / rect.height));
     const tolerance = view.w * 0.025;
     let best: { e: number; n: number; kind: string } | null = null;
     let bestDist = tolerance;
@@ -1279,7 +1347,7 @@ export function DxfScreen({
     const dy = headerH + (drawH - dh) / 2;
     ctx.drawImage(source, dx, dy, dw, dh);
     // Overlay measure points, note pins and found-text highlight.
-    const viewH = view.w / ASPECT;
+    const viewH = view.w * (source.height / Math.max(1, source.width));
     const X = (e: number) => dx + ((e - (view.cx - view.w / 2)) / view.w) * dw;
     const Y = (n: number) => dy + (((view.cy + viewH / 2) - n) / viewH) * dh;
     const r = Math.max(6, targetW / 160);
@@ -1430,12 +1498,12 @@ export function DxfScreen({
     setSpace(next);
     setMeasurePts([]);
     setHighlightText(null);
-    if (next === "model") setView(fitView(drawing));
+    if (next === "model") setView(fitView(drawing, aspectRef.current));
     else {
       const entities = (drawing.paperEntities ?? []).filter(
         (e) => !e.layout || e.layout === next,
       );
-      setView(fitEntities(entities, drawing.paperBounds ?? null));
+      setView(fitEntities(entities, drawing.paperBounds ?? null, aspectRef.current));
     }
   };
 
@@ -1443,6 +1511,94 @@ export function DxfScreen({
   const visibleLayers = drawing
     ? drawing.layers.filter((l) => l.name.toLowerCase().includes(layerQuery.trim().toLowerCase()))
     : [];
+
+  // ----- Mini-CAD stage: markup drawing + editing over the plan -----
+  const finishShape = (kind: DrawKind, pts: { e: number; n: number }[]) => {
+    const shape: MarkupShape = {
+      id: `${Date.now()}-${shapes.length}`, kind, points: pts,
+    };
+    setShapes((prev) => [...prev, shape]);
+    setSelectedShapeId(shape.id);
+    setDraftPts([]);
+  };
+  const addDrawPoint = (pt: { e: number; n: number }) => {
+    if (!drawKind) return;
+    const next = [...draftPts, pt];
+    if (drawKind === "point") { finishShape(drawKind, next); return; }
+    if ((drawKind === "line" || drawKind === "rect" || drawKind === "circle") && next.length >= 2) {
+      finishShape(drawKind, next); return;
+    }
+    if (drawKind === "arc" && next.length >= 3) { finishShape(drawKind, next); return; }
+    setDraftPts(next);
+  };
+  const finishDraft = () => {
+    if (!drawKind) return;
+    const min = drawKind === "polygon" ? 3 : 2;
+    if (draftPts.length >= min) finishShape(drawKind, draftPts);
+  };
+  const selectedShape = shapes.find((sh) => sh.id === selectedShapeId)
+    ?? shapes[shapes.length - 1] ?? null;
+  const transformSelected = (fn: (pt: { e: number; n: number }, c: { e: number; n: number }) => { e: number; n: number }) => {
+    if (!selectedShape) return;
+    const c = selectedShape.points.reduce(
+      (acc, pt) => ({ e: acc.e + pt.e / selectedShape.points.length, n: acc.n + pt.n / selectedShape.points.length }),
+      { e: 0, n: 0 },
+    );
+    setShapes((prev) => prev.map((sh) => sh.id === selectedShape.id
+      ? { ...sh, points: sh.points.map((pt) => fn(pt, c)) } : sh));
+  };
+  const editAction = (action: "move" | "copy" | "rotate" | "scale" | "mirror" | "delete") => {
+    if (!selectedShape) return;
+    const step = view.w / 20;
+    if (action === "delete") {
+      setShapes((prev) => prev.filter((sh) => sh.id !== selectedShape.id));
+      setSelectedShapeId(null);
+    } else if (action === "copy") {
+      const copy: MarkupShape = {
+        id: `${Date.now()}-copy`, kind: selectedShape.kind,
+        points: selectedShape.points.map((pt) => ({ e: pt.e + step, n: pt.n + step })),
+      };
+      setShapes((prev) => [...prev, copy]);
+      setSelectedShapeId(copy.id);
+    } else if (action === "move") {
+      transformSelected((pt) => ({ e: pt.e + step, n: pt.n }));
+    } else if (action === "rotate") {
+      const a = Math.PI / 12;
+      transformSelected((pt, c) => ({
+        e: c.e + (pt.e - c.e) * Math.cos(a) - (pt.n - c.n) * Math.sin(a),
+        n: c.n + (pt.e - c.e) * Math.sin(a) + (pt.n - c.n) * Math.cos(a),
+      }));
+    } else if (action === "scale") {
+      transformSelected((pt, c) => ({ e: c.e + (pt.e - c.e) * 1.2, n: c.n + (pt.n - c.n) * 1.2 }));
+    } else {
+      transformSelected((pt, c) => ({ e: 2 * c.e - pt.e, n: pt.n }));
+    }
+  };
+  const escCad = () => {
+    setPanel(null);
+    setDrawKind(null);
+    setDraftPts([]);
+    setMeasureMode("none");
+    setMeasurePts([]);
+    setPendingPin(null);
+    setPicking(null);
+  };
+  const cadActive = panel !== null || drawKind !== null || measureMode !== "none";
+  // Nice round scale-bar length covering roughly a fifth of the view.
+  const scaleBar = (() => {
+    const raw = view.w / 5;
+    const pow = 10 ** Math.floor(Math.log10(Math.max(raw, 1e-9)));
+    const nice = [1, 2, 5, 10].map((m) => m * pow).find((v) => v >= raw) ?? 10 * pow;
+    return { length: nice, pct: (nice / view.w) * 100 };
+  })();
+  const shapePath = (sh: MarkupShape): string => {
+    const pts = sh.points;
+    if (sh.kind === "rect" && pts.length >= 2) {
+      const [a, b] = [pts[0]!, pts[1]!];
+      return `${a.e},${-a.n} ${b.e},${-a.n} ${b.e},${-b.n} ${a.e},${-b.n}`;
+    }
+    return pts.map((pt) => `${pt.e},${-pt.n}`).join(" ");
+  };
 
   const exportCard = (
     <Card>
@@ -1886,10 +2042,10 @@ export function DxfScreen({
               <PrimaryButton onClick={() => setHidden(new Set())}>
                 <Eye size={19} aria-hidden /> {t("إظهار كل الطبقات")}
               </PrimaryButton>
-              <GhostButton onClick={() => setView(fitView(drawing))}>
+              <GhostButton onClick={() => setView(fitView(drawing, aspectRef.current))}>
                 <Maximize2 size={19} aria-hidden /> {t("ملاءمة العرض")}
               </GhostButton>
-              <GhostButton onClick={() => { setHidden(new Set()); setView(fitAllView(drawing)); setStrokeBoost(3); }}>
+              <GhostButton onClick={() => { setHidden(new Set()); setView(fitAllView(drawing, aspectRef.current)); setStrokeBoost(3); }}>
                 <Focus size={19} aria-hidden /> {t("ملاءمة الملف كله وخطوط أسمك")}
               </GhostButton>
             </div>
@@ -1898,156 +2054,21 @@ export function DxfScreen({
 
         {drawing && (
           <>
-            <Card className="!p-3">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
-                <h2 className="font-bold">{t("معاينة المخطط")}</h2>
-                <div className="flex gap-1">
-                  <button type="button" aria-label={t("تكبير")} onClick={() => setView((v) => ({ ...v, w: v.w / 1.4 }))}
-                    className="flex h-11 w-11 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95">
-                    <ZoomIn size={20} aria-hidden />
-                  </button>
-                  <button type="button" aria-label={t("تصغير")} onClick={() => setView((v) => ({ ...v, w: v.w * 1.4 }))}
-                    className="flex h-11 w-11 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95">
-                    <ZoomOut size={20} aria-hidden />
-                  </button>
-                  <button type="button" aria-label={t("ملاءمة الشاشة")} onClick={() => setView(fitView(drawing))}
-                    className="flex h-11 w-11 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95">
-                    <Maximize2 size={20} aria-hidden />
-                  </button>
-                </div>
-              </div>
-              <div className="mb-2 flex flex-wrap items-center gap-2 px-1" role="tablist" aria-label={t("فضاء الرسم")}>
-                <button
-                  type="button" role="tab" aria-selected={space === "model"}
-                  onClick={() => switchSpace("model")}
-                  className={`rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
-                    space === "model"
-                      ? "bg-[var(--navy-2)] text-[var(--on-navy)] ring-[var(--navy-2)]"
-                      : "ring-[var(--border)]"
-                  }`}
-                >
-                  Model
-                </button>
-                {layoutNames.map((name) => (
-                  <button
-                    key={name}
-                    type="button" role="tab" aria-selected={space === name}
-                    onClick={() => switchSpace(name)}
-                    className={`num rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
-                      space === name
-                        ? "bg-[var(--navy-2)] text-[var(--on-navy)] ring-[var(--navy-2)]"
-                        : "ring-[var(--border)]"
-                    }`}
-                  >
-                    {name}
-                  </button>
-                ))}
-                {space !== "model" && layoutNames.length > 1
-                  && (drawing.paperEntities ?? []).some((e) => !e.layout) && (
-                  <span className="w-full text-xs font-semibold text-[var(--accent-ink)]">
-                    {t("بعض عناصر فضاء الورق بلا اسم تخطيط في الملف، فلا يمكن فصل محتويات كل تخطيط بدقة — تُعرض معاً.")}
-                  </span>
-                )}
-                <span className="text-xs text-[var(--dim)]">
-                  {layoutNames.length === 0
-                    ? t("لا تخطيطات (Layouts) في هذا الملف — فضاء النموذج فقط.")
-                    : space === "model"
-                      ? t("فضاء النموذج")
-                      : tk("فضاء الورق: {name} ({n} عنصراً)", { name: space, n: shownEntities.length })}
-                </span>
-                <span className="ms-auto flex gap-1">
-                  <button type="button" aria-label={t("تصدير العرض الحالي PNG")} onClick={exportViewPng}
-                    className="flex h-11 items-center gap-1 rounded-full px-3 font-bold ring-1 ring-[var(--border)] active:scale-95">
-                    <FileImage size={18} aria-hidden /> PNG
-                  </button>
-                  <button type="button" aria-label={t("تصدير العرض الحالي PDF")} onClick={exportViewPdf}
-                    className="flex h-11 items-center gap-1 rounded-full px-3 font-bold ring-1 ring-[var(--border)] active:scale-95">
-                    <Share2 size={18} aria-hidden /> PDF
-                  </button>
-                </span>
-              </div>
-              {exportMsg && (
-                <p role="status" className="px-1 pb-2 text-sm font-bold text-[var(--success)]">{exportMsg}</p>
-              )}
-              <div className="mb-2 flex flex-wrap gap-2 px-1" role="tablist" aria-label={t("أدوات القياس")}>
-                <button
-                  type="button" role="tab" aria-selected={measureMode === "distance"}
-                  onClick={() => { setMeasureMode(measureMode === "distance" ? "none" : "distance"); setMeasurePts([]); }}
-                  className={`flex items-center gap-1 rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
-                    measureMode === "distance"
-                      ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]"
-                      : "ring-[var(--border)]"
-                  }`}
-                >
-                  <Ruler size={18} aria-hidden /> {t("قياس مسافة واتجاه")}
-                </button>
-                <button
-                  type="button" role="tab" aria-selected={measureMode === "polygon"}
-                  onClick={() => { setMeasureMode(measureMode === "polygon" ? "none" : "polygon"); setMeasurePts([]); }}
-                  className={`flex items-center gap-1 rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
-                    measureMode === "polygon"
-                      ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]"
-                      : "ring-[var(--border)]"
-                  }`}
-                >
-                  <Shapes size={18} aria-hidden /> {t("قياس مساحة")}
-                </button>
-                <button
-                  type="button" role="tab" aria-selected={measureMode === "angle"}
-                  onClick={() => { setMeasureMode(measureMode === "angle" ? "none" : "angle"); setMeasurePts([]); }}
-                  className={`flex items-center gap-1 rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
-                    measureMode === "angle"
-                      ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]"
-                      : "ring-[var(--border)]"
-                  }`}
-                >
-                  <Triangle size={18} aria-hidden /> {t("قياس زاوية")}
-                </button>
-                <button
-                  type="button" role="tab" aria-selected={measureMode === "coord"}
-                  onClick={() => { setMeasureMode(measureMode === "coord" ? "none" : "coord"); setMeasurePts([]); }}
-                  className={`flex items-center gap-1 rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
-                    measureMode === "coord"
-                      ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]"
-                      : "ring-[var(--border)]"
-                  }`}
-                >
-                  <Crosshair size={18} aria-hidden /> {t("إحداثيات نقطة")}
-                </button>
-                <button
-                  type="button" role="tab" aria-selected={measureMode === "note"}
-                  onClick={() => { setMeasureMode(measureMode === "note" ? "none" : "note"); setPendingPin(null); }}
-                  className={`flex items-center gap-1 rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
-                    measureMode === "note"
-                      ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]"
-                      : "ring-[var(--border)]"
-                  }`}
-                >
-                  <MapPin size={18} aria-hidden /> {t("ملاحظة على المخطط")}
-                </button>
-                {measurePts.length > 0 && (
-                  <>
-                    <button
-                      type="button" aria-label={t("تراجع عن آخر نقطة قياس")}
-                      onClick={() => setMeasurePts(measurePts.slice(0, -1))}
-                      className="flex h-11 w-11 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95"
-                    >
-                      <Undo2 size={19} aria-hidden />
-                    </button>
-                    <button
-                      type="button" aria-label={t("مسح القياس")}
-                      onClick={() => setMeasurePts([])}
-                      className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--danger)] ring-1 ring-[var(--danger)]/40 active:scale-95"
-                    >
-                      <Eraser size={19} aria-hidden />
-                    </button>
-                  </>
-                )}
-              </div>
+            <Card className="!p-0 overflow-hidden">
+              {/* Mini-CAD stage: full-bleed grid canvas, right toolbar,
+                  floating tool panels, zoom + scale bar overlays. */}
               <div
                 ref={previewRef}
-                className="relative aspect-[4/3] w-full touch-none overflow-hidden rounded-xl ring-1 ring-[var(--border)]"
-                style={{ background: "#fdfefe" }}
+                className="relative h-[78dvh] w-full touch-none overflow-hidden landscape:h-[88dvh]"
+                style={{
+                  background: "#fdfefe",
+                  backgroundImage:
+                    "linear-gradient(to right, rgba(11,93,59,0.10) 1px, transparent 1px),"
+                    + "linear-gradient(to bottom, rgba(11,93,59,0.10) 1px, transparent 1px),"
+                    + "linear-gradient(to right, rgba(11,93,59,0.20) 1px, transparent 1px),"
+                    + "linear-gradient(to bottom, rgba(11,93,59,0.20) 1px, transparent 1px)",
+                  backgroundSize: "28px 28px, 28px 28px, 140px 140px, 140px 140px",
+                }}
                   onPointerDown={(e) => {
                     (e.target as Element).setPointerCapture(e.pointerId);
                     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -2062,7 +2083,7 @@ export function DxfScreen({
                     };
                     // Loupe while picking: the magnifier follows the
                     // snapped point from touch-down until release.
-                    if (measureMode !== "none" && pts.length === 1) {
+                    if ((measureMode !== "none" || drawKind) && pts.length === 1) {
                       const rect = e.currentTarget.getBoundingClientRect();
                       setPicking(toPlan(e.clientX, e.clientY, rect));
                     } else if (pts.length === 2) {
@@ -2085,7 +2106,7 @@ export function DxfScreen({
                       }
                       return;
                     }
-                    if (measureMode !== "none") {
+                    if (measureMode !== "none" || drawKind) {
                       // Drag-to-pick under the loupe; release places.
                       if (pts.length === 1) {
                         const rect = e.currentTarget.getBoundingClientRect();
@@ -2106,10 +2127,12 @@ export function DxfScreen({
                     const wasSingle = pointersRef.current.size === 1;
                     pointersRef.current.delete(e.pointerId);
                     if (pointersRef.current.size === 0) gestureRef.current = null;
-                    if (measureMode !== "none" && wasSingle && gesture && gesture.pinchDist === 0) {
+                    if ((measureMode !== "none" || drawKind) && wasSingle && gesture && gesture.pinchDist === 0) {
                       const rect = e.currentTarget.getBoundingClientRect();
                       const pt = toPlan(e.clientX, e.clientY, rect);
-                      if (measureMode === "note") {
+                      if (drawKind) {
+                        addDrawPoint({ e: pt.e, n: pt.n });
+                      } else if (measureMode === "note") {
                         setPendingPin({ e: pt.e, n: pt.n });
                         setNotesMsg("");
                       } else {
@@ -2133,7 +2156,7 @@ export function DxfScreen({
                   entities={shownEntities}
                   bboxes={bboxes}
                   view={view}
-                  aspect={ASPECT}
+                  aspect={aspect}
                   hidden={hidden}
                   layerColor={layerColor}
                   layerLinetype={layerLinetype}
@@ -2144,10 +2167,48 @@ export function DxfScreen({
                   onDrawn={handleDrawn}
                 />
                 <svg
-                  viewBox={`${view.cx - view.w / 2} ${-view.cy - view.w / ASPECT / 2} ${view.w} ${view.w / ASPECT}`}
+                  viewBox={`${view.cx - view.w / 2} ${-view.cy - view.w / aspect / 2} ${view.w} ${view.w / aspect}`}
                   className="pointer-events-none absolute inset-0 h-full w-full"
                   aria-hidden
                 >
+                  {/* Origin axes (E →, N ↑) when in view */}
+                  <line x1={0} y1={-view.cy - view.w / aspect / 2} x2={0} y2={-view.cy + view.w / aspect / 2}
+                    stroke="#0B5D3B" strokeWidth={view.w / 500} strokeDasharray={`${view.w / 60} ${view.w / 90}`} opacity={0.55} />
+                  <line x1={view.cx - view.w / 2} y1={0} x2={view.cx + view.w / 2} y2={0}
+                    stroke="#0B5D3B" strokeWidth={view.w / 500} strokeDasharray={`${view.w / 60} ${view.w / 90}`} opacity={0.55} />
+                  {/* Markup shapes drawn over the plan */}
+                  {shapes.map((sh) => {
+                    const selected = selectedShape?.id === sh.id;
+                    const stroke = selected ? "#b45309" : "#0B5D3B";
+                    const sw = view.w / (selected ? 130 : 180);
+                    if (sh.kind === "point" && sh.points[0]) {
+                      return <circle key={sh.id} cx={sh.points[0].e} cy={-sh.points[0].n} r={view.w / 70}
+                        fill="#F5C400" stroke={stroke} strokeWidth={sw} />;
+                    }
+                    if (sh.kind === "circle" && sh.points.length >= 2) {
+                      const [c, edge] = [sh.points[0]!, sh.points[1]!];
+                      return <circle key={sh.id} cx={c.e} cy={-c.n}
+                        r={Math.hypot(edge.e - c.e, edge.n - c.n)}
+                        fill="#F5C40022" stroke={stroke} strokeWidth={sw} />;
+                    }
+                    const closed = sh.kind === "polygon" || sh.kind === "rect";
+                    return closed
+                      ? <polygon key={sh.id} points={shapePath(sh)} fill="#F5C4002b"
+                          stroke={stroke} strokeWidth={sw} strokeLinejoin="round" />
+                      : <polyline key={sh.id} points={shapePath(sh)} fill="none"
+                          stroke={stroke} strokeWidth={sw} strokeLinejoin="round" strokeLinecap="round" />;
+                  })}
+                  {draftPts.length > 0 && (
+                    <g>
+                      <polyline points={draftPts.map((pt) => `${pt.e},${-pt.n}`).join(" ")}
+                        fill="none" stroke="#b45309" strokeWidth={view.w / 150}
+                        strokeDasharray={`${view.w / 70} ${view.w / 110}`} strokeLinejoin="round" />
+                      {draftPts.map((pt, i) => (
+                        <circle key={i} cx={pt.e} cy={-pt.n} r={view.w / 85}
+                          fill="#F5C400" stroke="#ffffff" strokeWidth={view.w / 400} />
+                      ))}
+                    </g>
+                  )}
                   {measurePts.length > 0 && (
                     <g>
                       {measureMode === "polygon" && measurePts.length >= 3 ? (
@@ -2259,16 +2320,16 @@ export function DxfScreen({
                       strokeDasharray={`${view.w / 90} ${view.w / 140}`} />
                   )}
                 </svg>
-                <div className="pointer-events-none absolute end-2 top-2 flex flex-col items-center rounded-full bg-[var(--navy)]/90 px-2 py-1 text-[var(--on-navy)]">
+                <div className="pointer-events-none absolute left-1/2 top-2 z-10 flex -translate-x-1/2 flex-col items-center rounded-full bg-[var(--navy)]/90 px-2 py-1 text-[var(--on-navy)]">
                   <ArrowUp size={16} aria-hidden />
                   <span className="text-xs font-bold">N</span>
                 </div>
-                {prefs.magnifier && (picking || measurePts.length > 0) && (() => {
-                  const lastPt = picking ?? measurePts[measurePts.length - 1];
+                {prefs.magnifier && (picking || measurePts.length > 0 || draftPts.length > 0) && (() => {
+                  const lastPt = picking ?? measurePts[measurePts.length - 1] ?? draftPts[draftPts.length - 1];
                   if (!lastPt) return null;
                   const mw = view.w / prefs.magnifierZoom;
                   return (
-                    <div className="pointer-events-none absolute bottom-2 start-2 h-28 w-28 overflow-hidden rounded-2xl shadow-lg ring-2 ring-[var(--accent)]">
+                    <div className="pointer-events-none absolute bottom-16 left-2 z-10 h-28 w-28 overflow-hidden rounded-2xl shadow-lg ring-2 ring-[var(--accent)]">
                       <DxfCanvas
                         entities={shownEntities}
                         bboxes={bboxes}
@@ -2303,9 +2364,400 @@ export function DxfScreen({
                     </div>
                   );
                 })()}
+                {/* ===== Mini-CAD chrome over the stage ===== */}
+                <div
+                  className="absolute left-2 top-2 z-20 flex max-w-[calc(100%-96px)] flex-wrap items-center gap-1.5"
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <button type="button" role="tab" aria-selected={space === "model"}
+                    onClick={() => switchSpace("model")}
+                    className={`rounded-full px-3 py-2 text-sm font-bold shadow ring-1 active:scale-95 ${space === "model" ? "bg-[var(--navy-2)] text-[var(--on-navy)] ring-[var(--navy-2)]" : "bg-white/95 text-[#10231a] ring-[var(--border)]"}`}>
+                    Model
+                  </button>
+                  {layoutNames.map((name) => (
+                    <button key={name} type="button" role="tab" aria-selected={space === name}
+                      onClick={() => switchSpace(name)}
+                      className={`num rounded-full px-3 py-2 text-sm font-bold shadow ring-1 active:scale-95 ${space === name ? "bg-[var(--navy-2)] text-[var(--on-navy)] ring-[var(--navy-2)]" : "bg-white/95 text-[#10231a] ring-[var(--border)]"}`}>
+                      {name}
+                    </button>
+                  ))}
+                  <button type="button" aria-label={t("تصدير العرض الحالي PNG")} onClick={exportViewPng}
+                    className="flex items-center gap-1 rounded-full bg-white/95 px-3 py-2 text-sm font-bold text-[#10231a] shadow ring-1 ring-[var(--border)] active:scale-95">
+                    <FileImage size={16} aria-hidden /> PNG
+                  </button>
+                  <button type="button" aria-label={t("تصدير العرض الحالي PDF")} onClick={exportViewPdf}
+                    className="flex items-center gap-1 rounded-full bg-white/95 px-3 py-2 text-sm font-bold text-[#10231a] shadow ring-1 ring-[var(--border)] active:scale-95">
+                    <Share2 size={16} aria-hidden /> PDF
+                  </button>
+                  {cadActive && (
+                    <button type="button" onClick={escCad}
+                      aria-label={t3(L("إلغاء الأداة الحالية", "Annuler l'outil", "Cancel current tool"))}
+                      className="rounded-full bg-[#dc2626] px-3.5 py-2 text-sm font-black tracking-wide text-white shadow active:scale-95">
+                      ESC
+                    </button>
+                  )}
+                </div>
+                {exportMsg && (
+                  <p role="status" className="absolute left-2 top-14 z-20 rounded-full bg-[var(--navy)]/92 px-3 py-1.5 text-sm font-bold text-white shadow">
+                    {exportMsg}
+                  </p>
+                )}
+                {/* Zoom +/- floating, left edge */}
+                <div className="absolute left-2 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1.5"
+                  onPointerDown={(e) => e.stopPropagation()}>
+                  <button type="button" aria-label={t("تكبير")} onClick={() => setView((v) => ({ ...v, w: v.w / 1.4 }))}
+                    className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 text-[#0B5D3B] shadow ring-1 ring-[var(--border)] active:scale-95">
+                    <Plus size={22} aria-hidden />
+                  </button>
+                  <button type="button" aria-label={t("تصغير")} onClick={() => setView((v) => ({ ...v, w: v.w * 1.4 }))}
+                    className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 text-[#0B5D3B] shadow ring-1 ring-[var(--border)] active:scale-95">
+                    <Minus size={22} aria-hidden />
+                  </button>
+                  <button type="button" aria-label={t("ملاءمة الشاشة")} onClick={() => setView(fitView(drawing, aspectRef.current))}
+                    className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 text-[#0B5D3B] shadow ring-1 ring-[var(--border)] active:scale-95">
+                    <Maximize2 size={20} aria-hidden />
+                  </button>
+                  {measurePts.length > 0 && (
+                    <>
+                      <button type="button" aria-label={t("تراجع عن آخر نقطة قياس")}
+                        onClick={() => setMeasurePts(measurePts.slice(0, -1))}
+                        className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 text-[#0B5D3B] shadow ring-1 ring-[var(--border)] active:scale-95">
+                        <Undo2 size={20} aria-hidden />
+                      </button>
+                      <button type="button" aria-label={t("مسح القياس")}
+                        onClick={() => setMeasurePts([])}
+                        className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 text-[var(--danger)] shadow ring-1 ring-[var(--danger)]/40 active:scale-95">
+                        <Eraser size={20} aria-hidden />
+                      </button>
+                    </>
+                  )}
+                </div>
+                {/* Scale bar + live X/Y readout, bottom-left */}
+                <div className="pointer-events-none absolute bottom-2 left-2 z-10">
+                  {cadActive && (
+                    <p className="num mb-1.5 w-fit rounded-lg bg-[var(--navy)]/92 px-2.5 py-1 text-xs font-bold text-white shadow" role="status">
+                      X={fmt(picking?.e ?? measureCoord?.e ?? view.cx, dec)} · Y={fmt(picking?.n ?? measureCoord?.n ?? view.cy, dec)}
+                      {picking?.snapKind ? ` · ${picking.snapKind}` : ""}
+                    </p>
+                  )}
+                  <div style={{ width: `${Math.max(8, scaleBar.pct)}%`, minWidth: 56 }} className="max-w-40">
+                    <div className="flex h-2 overflow-hidden rounded-sm ring-1 ring-[#0B5D3B]">
+                      <span className="flex-1 bg-[#0B5D3B]" />
+                      <span className="flex-1 bg-white" />
+                      <span className="flex-1 bg-[#F5C400]" />
+                      <span className="flex-1 bg-white" />
+                    </div>
+                    <p className="num mt-0.5 text-[11px] font-bold text-[#0B5D3B]">
+                      {scaleBar.length >= 1000 ? `${fmt(scaleBar.length / 1000, 2)} km` : `${fmt(scaleBar.length, scaleBar.length < 1 ? 2 : 0)} m`}
+                    </p>
+                  </div>
+                </div>
+                {draftPts.length > 0 && (
+                  <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 gap-2"
+                    onPointerDown={(e) => e.stopPropagation()}>
+                    <button type="button" onClick={finishDraft}
+                      className="flex h-11 items-center gap-1 rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] shadow active:scale-95">
+                      <Check size={18} aria-hidden />
+                      {t3(L("إنهاء الرسم", "Terminer", "Finish"))} (<span className="num">{draftPts.length}</span>)
+                    </button>
+                    <button type="button" aria-label={t("تراجع عن آخر نقطة قياس")}
+                      onClick={() => setDraftPts(draftPts.slice(0, -1))}
+                      className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 text-[#0B5D3B] shadow ring-1 ring-[var(--border)] active:scale-95">
+                      <Undo2 size={20} aria-hidden />
+                    </button>
+                  </div>
+                )}
+                {/* Slim vertical toolbar, right edge */}
+                <nav
+                  aria-label={t3(L("أدوات المخطط", "Outils du plan", "Plan tools"))}
+                  className="absolute right-2 top-1/2 z-30 flex max-h-[96%] -translate-y-1/2 flex-col gap-1 overflow-y-auto rounded-2xl bg-white/95 p-1 shadow-lg ring-1 ring-[var(--border)] landscape:[&>button]:py-1"
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  {([
+                    { key: "pick", icon: MousePointer2, label: L("التقاط", "Pointer", "Pick") },
+                    { key: "draw", icon: PenTool, label: L("رسم", "Dessiner", "Draw") },
+                    { key: "edit", icon: Move, label: L("تحرير", "Éditer", "Edit") },
+                    { key: "measure", icon: Ruler, label: L("قياس", "Mesurer", "Measure") },
+                    { key: "annotate", icon: MapPin, label: L("تعليق", "Annoter", "Annotate") },
+                    { key: "layers", icon: Layers, label: L("طبقات", "Calques", "Layers") },
+                    { key: "notes", icon: StickyNote, label: L("ملاحظات", "Notes", "Notes") },
+                  ] as const).map(({ key, icon: Icon, label }) => {
+                    const active = panel === key
+                      || (key === "pick" && measureMode === "coord" && !panel)
+                      || (key === "draw" && drawKind !== null && !panel)
+                      || (key === "measure" && ["distance", "polygon", "angle"].includes(measureMode) && !panel)
+                      || (key === "annotate" && measureMode === "note" && !panel);
+                    return (
+                      <button key={key} type="button" aria-pressed={active}
+                        aria-label={t3(label)}
+                        onClick={() => {
+                          if (key === "pick") {
+                            setDrawKind(null);
+                            setMeasureMode("coord");
+                            setMeasurePts([]);
+                          }
+                          setPanel(panel === key ? null : key);
+                        }}
+                        className={`flex w-14 flex-col items-center gap-0.5 rounded-xl px-1 py-2 text-[11px] font-bold leading-tight transition active:scale-95 ${active ? "bg-[var(--accent)] text-[var(--on-accent)] shadow" : "text-[#0B5D3B]"}`}>
+                        <Icon size={21} aria-hidden />
+                        {t3(label)}
+                      </button>
+                    );
+                  })}
+                </nav>
+                {/* Floating tool panel beside the toolbar */}
+                {panel && (
+                  <div
+                    role="dialog"
+                    aria-label={t3(L("لوحة الأدوات", "Panneau d'outils", "Tool panel"))}
+                    className="absolute right-[76px] top-1/2 z-30 max-h-[92%] w-60 max-w-[calc(100%-92px)] -translate-y-1/2 overflow-y-auto rounded-2xl bg-white/97 p-3 shadow-xl ring-1 ring-[var(--border)]"
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <h3 className="font-bold text-[#0B5D3B]">
+                        {panel === "pick" ? t3(L("التقاط", "Pointer", "Pick"))
+                          : panel === "draw" ? t3(L("رسم فوق المخطط", "Dessiner sur le plan", "Draw on plan"))
+                          : panel === "edit" ? t3(L("تحرير الرسم", "Éditer le dessin", "Edit drawing"))
+                          : panel === "measure" ? t3(L("قياس", "Mesurer", "Measure"))
+                          : panel === "annotate" ? t3(L("تعليق", "Annoter", "Annotate"))
+                          : panel === "layers" ? t("الطبقات")
+                          : t3(L("ملاحظات", "Notes", "Notes"))}
+                      </h3>
+                      <button type="button" aria-label={t("إلغاء")} onClick={() => setPanel(null)}
+                        className="flex h-9 w-9 items-center justify-center rounded-full text-[#0B5D3B] ring-1 ring-[var(--border)] active:scale-95">
+                        <XIcon size={17} aria-hidden />
+                      </button>
+                    </div>
+                    {panel === "pick" && (
+                      <div className="space-y-2 text-sm text-[#334155]">
+                        <p>{t3(L(
+                          "اضغط واسحب على المخطط: العدسة والتصالب يتبعان نقطة الالتقاط، وارفع إصبعك لقراءة الإحداثيات.",
+                          "Appuyez et glissez : la loupe et le réticule suivent l'accrochage, relâchez pour lire les coordonnées.",
+                          "Press and drag: the loupe and crosshair follow the snap point, release to read coordinates.",
+                        ))}</p>
+                        <p className="num font-bold text-[#0B5D3B]">END · MID · CEN · INT · NOD · PER · TAN · NEA</p>
+                        <button type="button" onClick={escCad}
+                          className="w-full rounded-full bg-[#dc2626] py-2.5 font-black tracking-wide text-white active:scale-95">
+                          ESC
+                        </button>
+                      </div>
+                    )}
+                    {panel === "draw" && (
+                      <>
+                        <div className="grid grid-cols-3 gap-2">
+                          {([
+                            { kind: "point", icon: MapPin, label: L("نقطة", "Point", "Point") },
+                            { kind: "line", icon: Minus, label: L("خط", "Ligne", "Line") },
+                            { kind: "polyline", icon: Waypoints, label: L("متعدد", "Polyligne", "Polyline") },
+                            { kind: "polygon", icon: Pentagon, label: L("مضلع", "Polygone", "Polygon") },
+                            { kind: "rect", icon: Square, label: L("مستطيل", "Rectangle", "Rect") },
+                            { kind: "circle", icon: Circle, label: L("دائرة", "Cercle", "Circle") },
+                            { kind: "arc", icon: Spline, label: L("قوس", "Arc", "Arc") },
+                          ] as const).map(({ kind, icon: Icon, label }) => (
+                            <button key={kind} type="button" aria-pressed={drawKind === kind}
+                              onClick={() => { setDrawKind(kind); setMeasureMode("none"); setDraftPts([]); setPanel(null); }}
+                              className={`flex flex-col items-center gap-1 rounded-xl px-1 py-3 text-xs font-bold ring-1 transition active:scale-95 ${drawKind === kind ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]" : "text-[#0B5D3B] ring-[var(--border)]"}`}>
+                              <Icon size={22} aria-hidden />
+                              {t3(label)}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="mt-2 text-xs text-[#64748b]">
+                          {t3(L(
+                            "رسم تعليمي فوق المخطط فقط — لا يُعدَّل الملف الأصلي، ويُحفظ مع اسم الملف على جهازك.",
+                            "Dessin d'annotation sur le plan — le fichier d'origine n'est pas modifié, enregistré sur l'appareil.",
+                            "Markup over the plan only — the source file is never modified, saved on-device per file.",
+                          ))}
+                        </p>
+                      </>
+                    )}
+                    {panel === "edit" && (
+                      <>
+                        <div className="grid grid-cols-3 gap-2">
+                          {([
+                            { action: "move", icon: Move, label: L("نقل", "Déplacer", "Move") },
+                            { action: "copy", icon: Copy, label: L("نسخ", "Copier", "Copy") },
+                            { action: "rotate", icon: RotateCw, label: L("تدوير", "Pivoter", "Rotate") },
+                            { action: "scale", icon: Scaling, label: L("تحجيم", "Échelle", "Scale") },
+                            { action: "mirror", icon: FlipHorizontal2, label: L("مرآة", "Miroir", "Mirror") },
+                            { action: "delete", icon: Trash2, label: L("حذف", "Supprimer", "Delete") },
+                          ] as const).map(({ action, icon: Icon, label }) => (
+                            <button key={action} type="button" disabled={!selectedShape}
+                              onClick={() => editAction(action)}
+                              className={`flex flex-col items-center gap-1 rounded-xl px-1 py-3 text-xs font-bold ring-1 transition active:scale-95 disabled:opacity-40 ${action === "delete" ? "text-[var(--danger)] ring-[var(--danger)]/40" : "text-[#0B5D3B] ring-[var(--border)]"}`}>
+                              <Icon size={22} aria-hidden />
+                              {t3(label)}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="mt-2 text-xs text-[#64748b]">
+                          {selectedShape
+                            ? t3(L(`الشكل المحدد: ${selectedShape.kind} · ${shapes.length} شكلاً`, `Forme : ${selectedShape.kind} · ${shapes.length}`, `Selected: ${selectedShape.kind} · ${shapes.length} shape(s)`))
+                            : t3(L("ارسم شكلاً أولاً من أداة الرسم، ثم حرّره هنا.", "Dessinez d'abord une forme, puis éditez-la ici.", "Draw a shape first, then edit it here."))}
+                        </p>
+                        {shapes.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {shapes.map((sh, i) => (
+                              <button key={sh.id} type="button" aria-pressed={selectedShape?.id === sh.id}
+                                onClick={() => setSelectedShapeId(sh.id)}
+                                className={`num rounded-full px-2.5 py-1.5 text-xs font-bold ring-1 active:scale-95 ${selectedShape?.id === sh.id ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]" : "text-[#0B5D3B] ring-[var(--border)]"}`}>
+                                {i + 1} {sh.kind}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {panel === "measure" && (
+                      <div className="grid grid-cols-2 gap-2">
+                        {([
+                          { mode: "distance", icon: Ruler, label: L("مسافة واتجاه", "Distance", "Distance") },
+                          { mode: "polygon", icon: Shapes, label: L("مساحة", "Surface", "Area") },
+                          { mode: "angle", icon: Triangle, label: L("زاوية", "Angle", "Angle") },
+                          { mode: "coord", icon: Crosshair, label: L("إحداثيات", "Coordonnées", "Coordinate") },
+                        ] as const).map(({ mode, icon: Icon, label }) => (
+                          <button key={mode} type="button" aria-pressed={measureMode === mode}
+                            onClick={() => { setMeasureMode(mode); setMeasurePts([]); setDrawKind(null); setPanel(null); }}
+                            className={`flex flex-col items-center gap-1 rounded-xl px-1 py-3 text-xs font-bold ring-1 transition active:scale-95 ${measureMode === mode ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]" : "text-[#0B5D3B] ring-[var(--border)]"}`}>
+                            <Icon size={22} aria-hidden />
+                            {t3(label)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {panel === "annotate" && (
+                      <div className="space-y-2">
+                        <button type="button"
+                          onClick={() => { setMeasureMode("note"); setDrawKind(null); setPendingPin(null); setPanel(null); }}
+                          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] py-3 font-bold text-[var(--on-accent)] active:scale-95">
+                          <MapPin size={20} aria-hidden />
+                          {t("ملاحظة على المخطط")}
+                        </button>
+                        <p className="text-sm text-[#334155]">
+                          {t("ملاحظات على المخطط")} (<span className="num">{pins.length}</span>) ·{" "}
+                          {t3(L("قياسات مثبتة", "Mesures épinglées", "Pinned measurements"))} (<span className="num">{pinnedMeasurements.length}</span>)
+                        </p>
+                      </div>
+                    )}
+                    {panel === "layers" && (
+                      <div>
+                        <div className="relative mb-2">
+                          <Search size={16} aria-hidden className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-[#64748b]" />
+                          <input
+                            aria-label={t("بحث في الطبقات والنصوص")}
+                            value={layerQuery}
+                            onChange={(e) => { setLayerQuery(e.target.value); if (!e.target.value.trim()) setHighlightText(null); }}
+                            placeholder={t("ابحث عن طبقة أو نص في المخطط…")}
+                            className="h-11 w-full rounded-xl border border-[var(--border)] bg-white ps-9 pe-3 text-sm text-[#10231a]"
+                          />
+                        </div>
+                        <div className="mb-2 flex flex-wrap gap-1.5">
+                          <button type="button" onClick={() => setHidden(new Set(drawing.layers.map((l) => l.name)))}
+                            className="flex items-center gap-1 rounded-full px-3 py-2 text-xs font-bold text-[#0B5D3B] ring-1 ring-[var(--border)] active:scale-95">
+                            <Snowflake size={15} aria-hidden /> {t("تجميد كل الطبقات")}
+                          </button>
+                          <button type="button" onClick={() => setHidden(new Set())}
+                            className="flex items-center gap-1 rounded-full px-3 py-2 text-xs font-bold text-[#0B5D3B] ring-1 ring-[var(--border)] active:scale-95">
+                            <Sun size={15} aria-hidden /> {t("إذابة كل الطبقات")}
+                          </button>
+                          <button type="button"
+                            onClick={() => setHidden((prev) => new Set(drawing.layers.map((l) => l.name).filter((name) => !prev.has(name))))}
+                            className="flex items-center gap-1 rounded-full px-3 py-2 text-xs font-bold text-[#0B5D3B] ring-1 ring-[var(--border)] active:scale-95">
+                            <ArrowRightLeft size={15} aria-hidden /> {t("عكس الإظهار")}
+                          </button>
+                        </div>
+                        {textMatches.length > 0 && (
+                          <div className="mb-2 flex flex-wrap gap-1.5">
+                            {textMatches.map((m, i) => (
+                              <button key={i} type="button"
+                                onClick={() => {
+                                  setHighlightText({ e: m.e, n: m.n, text: m.text });
+                                  setView((v) => ({ cx: m.e, cy: m.n, w: Math.min(v.w, fitView(drawing, aspectRef.current).w / 3) }));
+                                }}
+                                className="num rounded-full bg-[var(--accent)]/20 px-2.5 py-1.5 text-xs font-bold text-[#7C6200] ring-1 ring-[var(--accent)]/50 active:scale-95">
+                                {m.text}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <ul className="divide-y divide-[var(--border)]">
+                          {visibleLayers.map((layer) => {
+                            const isHidden = hidden.has(layer.name);
+                            return (
+                              <li key={layer.name} className="flex items-center gap-1.5 py-1">
+                                <span className="h-3.5 w-3.5 shrink-0 rounded" style={{ background: layerColor.get(layer.name) }} aria-hidden />
+                                <span className={`num min-w-0 flex-1 truncate text-sm font-semibold text-[#10231a] ${isHidden ? "line-through opacity-50" : ""}`}>
+                                  {layer.name}
+                                </span>
+                                <span className="num text-xs text-[#64748b]">{layer.count}</span>
+                                <button type="button" aria-label={`${t("عزل الطبقة")} ${layer.name}`}
+                                  onClick={() => setHidden(new Set(drawing.layers.map((l) => l.name).filter((name) => name !== layer.name)))}
+                                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#0B5D3B] ring-1 ring-[var(--border)] active:scale-95">
+                                  <Focus size={16} aria-hidden />
+                                </button>
+                                <button type="button" aria-label={`${t("إظهار أو إخفاء الطبقة")} ${layer.name}`} aria-pressed={!isHidden}
+                                  onClick={() => setHidden((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(layer.name)) next.delete(layer.name); else next.add(layer.name);
+                                    return next;
+                                  })}
+                                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#0B5D3B] ring-1 ring-[var(--border)] active:scale-95">
+                                  {isHidden ? <EyeOff size={17} aria-hidden /> : <Eye size={17} aria-hidden />}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        {visibleLayers.length === 0 && (
+                          <p className="py-2 text-sm text-[#64748b]">{t("لا طبقة تطابق البحث.")}</p>
+                        )}
+                      </div>
+                    )}
+                    {panel === "notes" && (
+                      <div className="space-y-2">
+                        <button type="button"
+                          onClick={() => { setMeasureMode("note"); setDrawKind(null); setPendingPin(null); setPanel(null); }}
+                          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] py-3 font-bold text-[var(--on-accent)] active:scale-95">
+                          <MapPin size={20} aria-hidden />
+                          {t("ملاحظة على المخطط")}
+                        </button>
+                        {pins.length === 0 ? (
+                          <p className="text-sm text-[#64748b]">
+                            {t3(L("لا ملاحظات بعد على هذا المخطط.", "Aucune note sur ce plan.", "No notes on this plan yet."))}
+                          </p>
+                        ) : (
+                          <ul className="divide-y divide-[var(--border)]">
+                            {pins.map((pin) => (
+                              <li key={pin.id} className="flex items-center gap-2 py-1.5">
+                                <MapPin size={16} aria-hidden className="shrink-0 text-[var(--danger)]" />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-sm font-semibold text-[#10231a]">{pin.text}</span>
+                                  <span className="num block text-xs text-[#64748b]">E={fmt(pin.e, dec)} · N={fmt(pin.n, dec)}</span>
+                                </span>
+                                <button type="button" aria-label={`${t("حذف الملاحظة")} ${pin.text}`}
+                                  onClick={() => setPins((prev) => prev.filter((x) => x.id !== pin.id))}
+                                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--danger)] ring-1 ring-[var(--danger)]/40 active:scale-95">
+                                  <Trash2 size={16} aria-hidden />
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {pins.length > 0 && (
+                          <button type="button" disabled={saveNotesToLibrary.isPending}
+                            onClick={() => saveNotesToLibrary.mutate()}
+                            className="flex w-full items-center justify-center gap-2 rounded-xl py-2.5 font-bold text-[#0B5D3B] ring-1 ring-[var(--border)] active:scale-95 disabled:opacity-60">
+                            <Save size={17} aria-hidden /> {t("حفظ الملاحظات في المكتبة مع الملف")}
+                          </button>
+                        )}
+                        {notesMsg && <p role="status" className="text-sm font-bold text-[var(--success)]">{notesMsg}</p>}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
               {measureMode !== "none" && (
-                <div className="px-1 pt-2" role="status">
+                <div className="px-4 pt-3" role="status">
                   {measureDistance ? (
                     <div>
                       <ResultRow label={`${t("المسافة المقاسة")} (${prefs.lengthUnit})`} value={fmt(convertLength(measureDistance.distance, prefs.lengthUnit), dec)} strong />
@@ -2370,7 +2822,7 @@ export function DxfScreen({
                 </div>
               )}
               {measureMode !== "none" && readoutPoint && (
-                <div className="mx-1 mt-3 rounded-2xl bg-[var(--surface-alt)] p-3 ring-1 ring-[var(--border)]" role="status">
+                <div className="mx-4 mt-3 rounded-2xl bg-[var(--surface-alt)] p-3 ring-1 ring-[var(--border)]" role="status">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="flex-1 font-bold">
                       {t3(L("قراءة الإحداثيات", "Lecture des coordonnées", "Coordinate readout"))}
@@ -2426,13 +2878,13 @@ export function DxfScreen({
                 </div>
               )}
               {measurePts.some((p) => p.snapKind) && (
-                <p className="px-1 pt-1 text-xs font-semibold text-[var(--success)]">
+                <p className="px-4 pt-1 text-xs font-semibold text-[var(--success)]">
                   {t("الالتقاط:")}{" "}
                   <span className="num">{measurePts.map((p) => p.snapKind ?? "—").join(" · ")}</span>
                 </p>
               )}
               {pendingPin && (
-                <div className="px-1 pt-3">
+                <div className="px-4 pt-3">
                   <p className="num text-sm font-semibold text-[var(--dim)]">
                     E={fmt(pendingPin.e, dec)} · N={fmt(pendingPin.n, dec)}
                   </p>
@@ -2473,7 +2925,7 @@ export function DxfScreen({
                 </div>
               )}
               {pinnedMeasurements.length > 0 && (
-                <div className="px-1 pt-3">
+                <div className="px-4 pt-3">
                   <h3 className="font-bold">
                     {t3(L("قياسات مثبتة على المخطط", "Mesures épinglées sur le plan", "Pinned measurements"))}
                     {" "}(<span className="num">{pinnedMeasurements.length}</span>)
@@ -2508,7 +2960,7 @@ export function DxfScreen({
                 </div>
               )}
               {pins.length > 0 && (
-                <div className="px-1 pt-3">
+                <div className="px-4 pt-3">
                   <h3 className="font-bold">
                     {t("ملاحظات على المخطط")} (<span className="num">{pins.length}</span>)
                   </h3>
@@ -2546,7 +2998,7 @@ export function DxfScreen({
                   )}
                 </div>
               )}
-              <p data-hint className="px-1 pt-2 text-xs text-[var(--dim)]">
+              <p data-hint className="px-4 pb-4 pt-2 text-xs text-[var(--dim)]">
                 {measureMode !== "none"
                   ? t3(L(
                     "اضغط واسحب: العدسة المكبرة تتبع نقطة الالتقاط، وارفع إصبعك للتثبيت",
