@@ -1,0 +1,2938 @@
+// قراءة DXF / DWG — open an ASCII .dxf (AutoCAD/Covadis) or a .dwg
+// (converted to DXF locally in the browser via LibreDWG wasm, see
+// dwg.ts), preview the drawing north-up with pan/pinch-zoom,
+// toggle/isolate/search layers, measure distance & area with snapping,
+// extract points, import them into a project, export CSV, and write a
+// DXF back from a project's points.
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Activity, AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
+  Download, Eraser, Eye, EyeOff, FileDown, FileImage, FlaskConical, Focus,
+  History, Layers, LoaderCircle, MapPin, Maximize2, Ruler, Save, Search,
+  Shapes, Share2, Snowflake, Sun, Trash2, Triangle, Undo2, Upload,
+  X as XIcon, ZoomIn, ZoomOut,
+} from "lucide-react";
+import { api } from "../api";
+
+import { FIELDS } from "../shared/state";
+import { useT } from "../i18n";
+import {
+  DxfError, SAMPLE_DXF, countEntitiesInRect, entityBbox, entityKindCounts,
+  extractPoints, generatePointsDxf, insunitsLabel, parseDxfBytes,
+  robustFitBounds,
+  type DxfDrawing, type DxfEntity,
+} from "../dxf";
+import { TEST_DWG_NAME, testDwgBuffer } from "../dwgSample";
+import {
+  DwgError, HUGE_DXF_BYTES, MAX_CAD_FILE_BYTES, cadFileSizeVerdict,
+  cancelCadWorkerWork, clearWorkerDxf, convertDwgAndOpen, convertDwgToDxf,
+  detectDwgVersion, downloadWorkerDxf, dwgVersionLabel, formatMb,
+  parseHugeDxfFile, preloadDwgConverter, type CadStage,
+} from "../dwg";
+import { HugeParseError } from "./hugeParse";
+import {
+  AREA_UNIT_LABEL, convertArea, convertLength, distanceBearing, downloadText,
+  fmt, formatDMS, formatDateTime, polygonArea,
+  type LibraryItem, type Prefs, type Project, type SurveyPoint,
+} from "../lib";
+import { assemblePdf } from "../export/pdf";
+import { downloadBytes } from "../export/xlsx";
+import { ACI_COLORS, DxfCanvas, type DrawStats, type DxfView } from "./render";
+import { bytesToBase64 } from "../shared/base64";
+import {
+  Card, ErrorText, Field, GhostButton, PrimaryButton, ResultRow,
+  ScreenHeader, inputClass,
+} from "../ui";
+import {
+  coordinateReadout, parsePlanAnnotations, serializePlanAnnotations,
+  type MeasurementPin, type PdfPin, type PlanAnnotations,
+} from "../field/fieldTools";
+import { L, useTri } from "../field/tri";
+
+const PALETTE = ["#0B5D3B", "#F5C400", "#16a34a", "#2563eb", "#dc2626", "#0891b2", "#c026d3", "#65a30d"];
+
+type View = DxfView;
+const ASPECT = 4 / 3; // preview width / height
+
+function fitView(drawing: DxfDrawing): View {
+  // Robust bounds: one stray entity far from the plan must not zoom the
+  // preview out until the drawing is an invisible speck (silent blank).
+  const fit = robustFitBounds(drawing.entities);
+  const b = fit?.bounds
+    ?? drawing.bounds
+    ?? { minE: 0, minN: 0, maxE: 100, maxN: 100 };
+  const w = Math.max(b.maxE - b.minE, 1);
+  const h = Math.max(b.maxN - b.minN, 1);
+  const viewW = Math.max(w, h * ASPECT) * 1.15;
+  const cx = (b.minE + b.maxE) / 2;
+  const cy = (b.minN + b.maxN) / 2;
+  return {
+    cx: Number.isFinite(cx) ? cx : 0,
+    cy: Number.isFinite(cy) ? cy : 0,
+    w: Number.isFinite(viewW) && viewW > 0 ? viewW : 100,
+  };
+}
+
+/** Frame the WHOLE drawing (full entity bounds, no outlier trim) —
+ * the blank-preview recovery path when the robust fit framed nothing. */
+function fitAllView(drawing: DxfDrawing): View {
+  const b = drawing.bounds ?? robustFitBounds(drawing.entities)?.bounds
+    ?? { minE: 0, minN: 0, maxE: 100, maxN: 100 };
+  const w = Math.max(b.maxE - b.minE, 1);
+  const h = Math.max(b.maxN - b.minN, 1);
+  const viewW = Math.max(w, h * ASPECT) * 1.1;
+  return {
+    cx: (b.minE + b.maxE) / 2,
+    cy: (b.minN + b.maxN) / 2,
+    w: Number.isFinite(viewW) && viewW > 0 ? viewW : 100,
+  };
+}
+
+// ----- Diagnostic log («سجل التشخيص») -----
+// Every step of picking / reading / converting / parsing / drawing is
+// recorded with a timestamp, shown on screen, and persisted in
+// localStorage: if iOS kills the webview for memory mid-conversion,
+// the log survives the reload and shows the last step reached — the
+// user screenshots it instead of reporting silence.
+const DIAG_KEY = "topox-dwg-diag-v1";
+interface DiagEntry { at: string; msg: string }
+
+function loadDiag(): DiagEntry[] {
+  try {
+    const raw = window.localStorage.getItem(DIAG_KEY);
+    const parsed = raw ? JSON.parse(raw) as unknown : null;
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (e): e is DiagEntry =>
+          !!e && typeof e === "object"
+          && typeof (e as DiagEntry).at === "string"
+          && typeof (e as DiagEntry).msg === "string",
+      ).slice(-80);
+    }
+  } catch {
+    // storage unavailable; the in-memory log still works
+  }
+  return [];
+}
+
+function diagTime(): string {
+  const d = new Date();
+  const pad = (v: number) => String(v).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/** Race an await against a deadline so nothing can hang silently. */
+function withDeadline<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms),
+    ),
+  ]);
+}
+
+type MeasureMode = "none" | "distance" | "polygon" | "angle" | "coord" | "note";
+
+/** Fit a view around an entity set (Model or one Layout). */
+function fitEntities(
+  entities: DxfEntity[],
+  bounds: DxfDrawing["bounds"],
+): View {
+  const fit = robustFitBounds(entities);
+  const b = fit?.bounds ?? bounds ?? { minE: 0, minN: 0, maxE: 100, maxN: 100 };
+  const w = Math.max(b.maxE - b.minE, 1);
+  const h = Math.max(b.maxN - b.minN, 1);
+  return {
+    cx: (b.minE + b.maxE) / 2,
+    cy: (b.minN + b.maxN) / 2,
+    w: Math.max(w, h * ASPECT) * 1.15,
+  };
+}
+
+// ----- Recent CAD files + plan note pins (on-device) -----
+const RECENT_KEY = "topox-recent-cad-v1";
+const NOTES_KEY = "topox-cad-notes-v1";
+interface RecentFile { name: string; size: number; at: string; libraryId?: number }
+interface NotePin { id: string; e: number; n: number; text: string; at: string }
+
+function loadRecent(): RecentFile[] {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(RECENT_KEY) ?? "[]") as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed.filter((r): r is RecentFile =>
+        !!r && typeof r === "object"
+        && typeof (r as RecentFile).name === "string"
+        && typeof (r as RecentFile).size === "number"
+        && typeof (r as RecentFile).at === "string").slice(0, 8);
+    }
+  } catch { /* storage unavailable */ }
+  return [];
+}
+function saveRecent(list: RecentFile[]) {
+  try { window.localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 8))); }
+  catch { /* ignore */ }
+}
+function loadAnnotations(fileName: string): PlanAnnotations {
+  try {
+    const all = JSON.parse(window.localStorage.getItem(NOTES_KEY) ?? "{}") as Record<string, unknown>;
+    const value = all[fileName];
+    return value === undefined
+      ? { notes: [], measurements: [], pdfPins: [] }
+      : parsePlanAnnotations(JSON.stringify(value));
+  } catch { return { notes: [], measurements: [], pdfPins: [] }; }
+}
+function saveAnnotations(fileName: string, annotations: PlanAnnotations) {
+  try {
+    const all = JSON.parse(window.localStorage.getItem(NOTES_KEY) ?? "{}") as Record<string, unknown>;
+    if (annotations.notes.length || annotations.measurements.length || annotations.pdfPins.length) {
+      all[fileName] = annotations;
+    } else {
+      delete all[fileName];
+    }
+    window.localStorage.setItem(NOTES_KEY, JSON.stringify(all));
+  } catch { /* ignore */ }
+}
+interface MeasurePoint { e: number; n: number; snapped: boolean; snapKind?: string }
+
+function ProgressBar({ label, pct }: { label: string; pct?: number | null }) {
+  return (
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuenow={pct ?? undefined}
+      aria-valuemin={pct === null || pct === undefined ? undefined : 0}
+      aria-valuemax={pct === null || pct === undefined ? undefined : 100}
+      className="mx-auto mt-3 h-2 w-full max-w-xs overflow-hidden rounded-full bg-[var(--border)]"
+    >
+      {pct === null || pct === undefined ? (
+        <div className="progress-slide h-full w-1/3 rounded-full bg-[var(--accent)]" aria-hidden />
+      ) : (
+        <div
+          className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200"
+          style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
+          aria-hidden
+        />
+      )}
+    </div>
+  );
+}
+
+export function DxfScreen({
+  prefs, projects, allPoints, library, dec, onBack, onOpenProject,
+}: {
+  prefs: Prefs;
+  projects: Project[];
+  allPoints: SurveyPoint[];
+  library: LibraryItem[];
+  dec: number;
+  onBack: () => void;
+  onOpenProject: (id: number) => void;
+}) {
+  const { t, tk, lang } = useT();
+  const t3 = useTri();
+  const queryClient = useQueryClient();
+  const [drawing, setDrawing] = useState<DxfDrawing | null>(null);
+  const [fileName, setFileName] = useState("");
+  const [error, setError] = useState("");
+  const [parsingInfo, setParsingInfo] = useState<{ name: string; sizeMb: string | null } | null>(null);
+  const parsing = parsingInfo !== null;
+  // Conversion-engine status, probed on mount so a load failure is
+  // visible (with its reason and which thread) before a file is chosen.
+  const [engine, setEngine] = useState<{
+    status: "loading" | "ready" | "failed";
+    via: "worker" | "main" | null;
+    error: string | null;
+  }>({ status: "loading", via: null, error: null });
+  // Instant feedback the moment a file is chosen, before any reading.
+  const [picked, setPicked] = useState<{
+    name: string; sizeMb: string; type: string;
+  } | null>(null);
+  const [diag, setDiag] = useState<DiagEntry[]>(loadDiag);
+  const diagRef = useRef(diag);
+  const [testState, setTestState] = useState<{
+    status: "idle" | "running" | "ok" | "failed"; message: string;
+  }>({ status: "idle", message: "" });
+  // Blank-preview auto-recovery: stroke boost + last draw statistics.
+  const [strokeBoost, setStrokeBoost] = useState(1);
+  const [drawStats, setDrawStats] = useState<DrawStats | null>(null);
+  const [recovered, setRecovered] = useState(false);
+  const pendingBlankCheckRef = useRef(false);
+  const blankRecoveryRef = useRef(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [includeVertices, setIncludeVertices] = useState(false);
+  const [view, setView] = useState<View>({ cx: 0, cy: 0, w: 100 });
+  const [projectId, setProjectId] = useState("");
+  const [newName, setNewName] = useState("");
+  const [importError, setImportError] = useState("");
+  const [imported, setImported] = useState<{ projectId: number; count: number } | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [layerQuery, setLayerQuery] = useState("");
+  const [measureMode, setMeasureMode] = useState<MeasureMode>("none");
+  const [measurePts, setMeasurePts] = useState<MeasurePoint[]>([]);
+  // FastView-style reader state: Model/Layout space, recent files,
+  // note pins, found-text highlight, saved-measurement feedback.
+  const [space, setSpace] = useState<string>("model");
+  const [recent, setRecent] = useState<RecentFile[]>(loadRecent);
+  const [pins, setPins] = useState<NotePin[]>([]);
+  const [pinnedMeasurements, setPinnedMeasurements] = useState<MeasurementPin[]>([]);
+  const [pdfPins, setPdfPins] = useState<PdfPin[]>([]);
+  const [picking, setPicking] = useState<MeasurePoint | null>(null);
+  const [utmZone, setUtmZone] = useState(31);
+  const [coordCopied, setCoordCopied] = useState(false);
+  const [currentLibraryId, setCurrentLibraryId] = useState<number | null>(null);
+  const [pendingPin, setPendingPin] = useState<{ e: number; n: number } | null>(null);
+  const [noteText, setNoteText] = useState("");
+  const [notesMsg, setNotesMsg] = useState("");
+  const [highlightText, setHighlightText] = useState<{ e: number; n: number; text: string } | null>(null);
+  const [measureSaved, setMeasureSaved] = useState(false);
+  const [exportMsg, setExportMsg] = useState("");
+  const metaRef = useRef<{ name: string; size: number } | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [exportProjectId, setExportProjectId] = useState("");
+  const [exportClosed, setExportClosed] = useState(false);
+  // DWG → DXF conversion state (local, in-browser; see dwg.ts).
+  const [converting, setConverting] = useState<{
+    name: string; sizeMb: string; stage: CadStage; dxfSizeMb?: string;
+  } | null>(null);
+  const [parsePct, setParsePct] = useState<number | null>(null);
+  const cancelRef = useRef(false);
+  const [converted, setConverted] = useState<{
+    dwgName: string; dxfName: string; dxfBlob: Blob | null;
+    workerHeld: boolean; dxfSize: number;
+    versionLabel: string; via: "worker" | "main";
+  } | null>(null);
+  const [savedToLibrary, setSavedToLibrary] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const anyFileRef = useRef<HTMLInputElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const gestureRef = useRef<{
+    startView: View; startX: number; startY: number; pinchDist: number;
+  } | null>(null);
+
+  // Elapsed-time ticker so a long conversion visibly progresses
+  // (it pauses only during the synchronous wasm/parse burst itself).
+  const busy = converting !== null || parsing;
+  useEffect(() => {
+    if (!busy) return;
+    const started = Date.now();
+    setElapsedSec(0);
+    const id = window.setInterval(
+      () => setElapsedSec(Math.floor((Date.now() - started) / 1000)), 500,
+    );
+    return () => window.clearInterval(id);
+  }, [busy]);
+
+  const log = (msg: string) => {
+    const next = [...diagRef.current, { at: diagTime(), msg }].slice(-80);
+    diagRef.current = next;
+    setDiag(next);
+    try {
+      window.localStorage.setItem(DIAG_KEY, JSON.stringify(next));
+    } catch {
+      // storage unavailable; the in-memory log still works
+    }
+  };
+  const clearDiag = () => {
+    diagRef.current = [];
+    setDiag([]);
+    try {
+      window.localStorage.removeItem(DIAG_KEY);
+    } catch {
+      // ignore
+    }
+  };
+
+  const probeEngine = () => {
+    setEngine({ status: "loading", via: null, error: null });
+    void preloadDwgConverter(log).then((result) => {
+      setEngine({
+        status: result.ok ? "ready" : "failed",
+        via: result.via,
+        error: result.error,
+      });
+      log(result.ok
+        ? `${t("المحرك جاهز")} (${result.via === "worker" ? t("خيط منفصل") : t("الخيط الرئيسي")})`
+        : `${t("فشل تجهيز المحرك")}: ${result.error ?? "?"}`);
+    }).catch((e: unknown) => {
+      const message = e instanceof Error ? e.message : String(e);
+      setEngine({ status: "failed", via: null, error: message });
+      log(`${t("فشل تجهيز المحرك")}: ${message}`);
+    });
+  };
+  useEffect(() => {
+    log(t("فتح شاشة قراءة DWG"));
+    probeEngine();
+    // React types have no onCancel for file inputs; the native
+    // `cancel` event (picker dismissed) is logged so a picker that
+    // opens and closes without a choice is visible in the log.
+    const onCancel = () => log(t("أُلغي اختيار الملف أو لم يُختر ملف"));
+    const inputs = [fileRef.current, anyFileRef.current];
+    inputs.forEach((input) => input?.addEventListener("cancel", onCancel));
+    return () => inputs.forEach(
+      (input) => input?.removeEventListener("cancel", onCancel),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Every failure is shown where the user is looking, not below the fold.
+  useEffect(() => {
+    if (error) {
+      errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [error]);
+
+  // Note pins persist on the library record (when saved there) and
+  // locally per file name as the fallback.
+  useEffect(() => {
+    const annotations: PlanAnnotations = {
+      notes: pins, measurements: pinnedMeasurements, pdfPins,
+    };
+    if (fileName) saveAnnotations(fileName, annotations);
+    if (!currentLibraryId) return;
+    const id = window.setTimeout(() => {
+      void api.saveLibraryNotes({
+        id: currentLibraryId,
+        notesJson: serializePlanAnnotations(annotations),
+      }).catch(() => { /* local copy still holds the pins */ });
+    }, 600);
+    return () => window.clearTimeout(id);
+  }, [pins, pinnedMeasurements, pdfPins, fileName, currentLibraryId]);
+
+  const points = useMemo(
+    () => (drawing ? extractPoints(drawing, includeVertices) : []),
+    [drawing, includeVertices],
+  );
+  // Entities of the space being viewed: Model, or one Layout
+  // (paper-space entities, filtered by their group-410 layout name
+  // when the file carries it).
+  const shownEntities = useMemo<DxfEntity[]>(() => {
+    if (!drawing) return [];
+    if (space === "model" || drawing.paperSpaceOnly) return drawing.entities;
+    return (drawing.paperEntities ?? []).filter(
+      (e) => !e.layout || e.layout === space,
+    );
+  }, [drawing, space]);
+  // Blank-preview diagnostic inputs: what would actually be drawn.
+  const visibleCount = useMemo(
+    () => shownEntities.filter((e) => !hidden.has(e.layer)).length,
+    [shownEntities, hidden],
+  );
+  const fitInfo = useMemo(
+    () => (drawing ? robustFitBounds(drawing.entities) : null),
+    [drawing],
+  );
+  const bboxes = useMemo(
+    () => shownEntities.map(entityBbox),
+    [shownEntities],
+  );
+  const viewportCount = useMemo(() => {
+    if (!drawing) return 0;
+    const viewH = view.w / ASPECT;
+    return countEntitiesInRect(shownEntities, bboxes, {
+      minE: view.cx - view.w / 2, maxE: view.cx + view.w / 2,
+      minN: view.cy - viewH / 2, maxN: view.cy + viewH / 2,
+    }, hidden);
+  }, [drawing, shownEntities, bboxes, view, hidden]);
+  const layerColor = useMemo(() => {
+    const map = new Map<string, string>();
+    drawing?.layers.forEach((l, i) => {
+      map.set(
+        l.name,
+        l.trueColor
+          || (l.color !== null && ACI_COLORS[l.color])
+          || PALETTE[i % PALETTE.length]
+          || "#334155",
+      );
+    });
+    return map;
+  }, [drawing]);
+  const layerLinetype = useMemo(() => {
+    const map = new Map<string, string | null>();
+    drawing?.layers.forEach((l) => map.set(l.name, l.linetype));
+    return map;
+  }, [drawing]);
+
+  // Snap candidates by kind (settings → المؤشر والالتقاط): END/MID/CEN/
+  // QUA/INT are static; PER/TAN/NEA depend on the cursor/last point and
+  // are resolved in toPlan.
+  const snapData = useMemo(() => {
+    const points: { e: number; n: number; kind: string }[] = [];
+    const segments: { a: { e: number; n: number }; b: { e: number; n: number } }[] = [];
+    const circles: { e: number; n: number; r: number }[] = [];
+    if (!drawing) return { points, segments, circles };
+    for (const entity of shownEntities) {
+      if (hidden.has(entity.layer)) continue;
+      if (entity.kind === "polyline") {
+        const pts = entity.pts;
+        if (prefs.snaps.END) for (const pt of pts) points.push({ e: pt.e, n: pt.n, kind: "END" });
+        const segCount = entity.closed ? pts.length : pts.length - 1;
+        for (let i = 0; i < segCount; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % pts.length];
+          if (!a || !b) continue;
+          if (segments.length < 4000) segments.push({ a, b });
+          if (prefs.snaps.MID) points.push({ e: (a.e + b.e) / 2, n: (a.n + b.n) / 2, kind: "MID" });
+        }
+      } else if (entity.kind === "point") {
+        // NOD: node snap on POINT entities (works even with END off).
+        if (prefs.snaps.NOD) points.push({ e: entity.e, n: entity.n, kind: "NOD" });
+        else if (prefs.snaps.END) points.push({ e: entity.e, n: entity.n, kind: "END" });
+      } else if (entity.kind === "circle" || entity.kind === "arc") {
+        circles.push({ e: entity.e, n: entity.n, r: entity.r });
+        if (prefs.snaps.CEN) points.push({ e: entity.e, n: entity.n, kind: "CEN" });
+        if (prefs.snaps.QUA) {
+          points.push(
+            { e: entity.e + entity.r, n: entity.n, kind: "QUA" },
+            { e: entity.e - entity.r, n: entity.n, kind: "QUA" },
+            { e: entity.e, n: entity.n + entity.r, kind: "QUA" },
+            { e: entity.e, n: entity.n - entity.r, kind: "QUA" },
+          );
+        }
+      }
+      if (points.length > 30000) break;
+    }
+    if (prefs.snaps.INT) {
+      const segs = segments.slice(0, 500);
+      outer: for (let i = 0; i < segs.length; i++) {
+        for (let j = i + 1; j < segs.length; j++) {
+          const s1 = segs[i]; const s2 = segs[j];
+          if (!s1 || !s2) continue;
+          const d1e = s1.b.e - s1.a.e; const d1n = s1.b.n - s1.a.n;
+          const d2e = s2.b.e - s2.a.e; const d2n = s2.b.n - s2.a.n;
+          const denom = d1e * d2n - d1n * d2e;
+          if (Math.abs(denom) < 1e-12) continue;
+          const t = ((s2.a.e - s1.a.e) * d2n - (s2.a.n - s1.a.n) * d2e) / denom;
+          const u = ((s2.a.e - s1.a.e) * d1n - (s2.a.n - s1.a.n) * d1e) / denom;
+          if (t > 0.001 && t < 0.999 && u > 0.001 && u < 0.999) {
+            points.push({ e: s1.a.e + t * d1e, n: s1.a.n + t * d1n, kind: "INT" });
+            if (points.length > 30000) break outer;
+          }
+        }
+      }
+    }
+    return { points, segments, circles };
+  }, [drawing, shownEntities, hidden, prefs.snaps]);
+
+  const textMatches = useMemo(() => {
+    if (!drawing || layerQuery.trim().length < 2) return [];
+    const q = layerQuery.trim().toLowerCase();
+    return shownEntities
+      .filter((e): e is Extract<DxfEntity, { kind: "text" }> =>
+        e.kind === "text" && e.text.toLowerCase().includes(q))
+      .slice(0, 20);
+  }, [drawing, shownEntities, layerQuery]);
+
+  const shrinkGuidance = () =>
+    t("لتصغير الملف: افتحه في AutoCAD أو Covadis، نفّذ PURGE ثم AUDIT، احفظ نسخة جديدة، أو قسّم الطبقات إلى ملفات أصغر، ثم حاول مرة أخرى.");
+
+  // Every failure names the file, its size and (for DWG) its version,
+  // so a problem is never silent or anonymous.
+  const fileTag = (name: string, sizeBytes: number, versionTag?: string | null) =>
+    `${name} · ${formatMb(sizeBytes)} MB${versionTag ? ` · DWG ${dwgVersionLabel(versionTag)} (${versionTag})` : ""}`;
+
+  const applyDrawing = (parsed: DxfDrawing, name: string) => {
+    const kinds = Object.entries(entityKindCounts(parsed.entities))
+      .map(([k, v]) => `${k}=${v}`).join(" ");
+    const types = Object.entries(parsed.typeCounts)
+      .sort((a, b) => b[1] - a[1]).slice(0, 8)
+      .map(([k, v]) => `${k}=${v}`).join(" ");
+    log(`${t("اكتمل التحليل")}: ${t("عناصر الملف")}=${parsed.totalEntities} `
+      + `${t("عناصر معروضة")}=${parsed.entities.length} ${t("الطبقات")}=${parsed.layers.length} `
+      + `paper=${parsed.paperSpaceEntities} truncated=${parsed.truncated} unsupported=${parsed.unsupported}`
+      + (parsed.hugeMode
+        ? ` huge=1 points=${parsed.totalPoints ?? parsed.collectedPoints.length} degraded=${(parsed.degraded ?? []).join(",")}`
+        : ""));
+    log(`types: ${types}`);
+    log(`kinds: ${kinds}`);
+    if (parsed.bounds) {
+      log(`bounds: E ${fmt(parsed.bounds.minE, dec)}…${fmt(parsed.bounds.maxE, dec)} `
+        + `N ${fmt(parsed.bounds.minN, dec)}…${fmt(parsed.bounds.maxN, dec)}`);
+    }
+    setStrokeBoost(1);
+    setRecovered(false);
+    blankRecoveryRef.current = 0;
+    setDrawStats(null);
+    pendingBlankCheckRef.current = true;
+    setDrawing(parsed);
+    setFileName(name);
+    setHidden(new Set());
+    setImported(null);
+    setImportError("");
+    setMeasureMode("none");
+    setMeasurePts([]);
+    setMeasureSaved(false);
+    setSpace("model");
+    setHighlightText(null);
+    setPendingPin(null);
+    setNoteText("");
+    setNotesMsg("");
+    setExportMsg("");
+    // Note pins live on the library file record when the file is
+    // saved there; localStorage is only the not-yet-saved fallback.
+    const libItem = library.find((item) => item.hasFile
+      && (item.name === name
+        || (metaRef.current
+          && item.name === metaRef.current.name.replace(/\.dwg$/i, ".dxf"))));
+    setCurrentLibraryId(libItem?.id ?? null);
+    const annotations = libItem?.notesJson
+      ? parsePlanAnnotations(libItem.notesJson)
+      : loadAnnotations(name);
+    setPins(annotations.notes);
+    setPinnedMeasurements(annotations.measurements);
+    setPdfPins(annotations.pdfPins);
+    setPicking(null);
+    setLayerQuery("");
+    setView(fitView(parsed));
+    // Recent-files list (fast reopen): name/size/date of every file
+    // that actually opened, newest first.
+    const meta = metaRef.current;
+    if (meta && meta.size > 0) {
+      setRecent((prev) => {
+        const entry: RecentFile = {
+          name: meta.name, size: meta.size, at: new Date().toISOString(),
+          libraryId: prev.find((r) => r.name === meta.name)?.libraryId,
+        };
+        const next = [entry, ...prev.filter((r) => r.name !== meta.name)].slice(0, 8);
+        saveRecent(next);
+        return next;
+      });
+    }
+    setNewName(name.replace(/\.(dxf|dwg)$/i, ""));
+  };
+
+  const parseErrorMessage = (
+    code: "binary" | "invalid" | "cancelled",
+    name: string, sizeBytes: number, originTag?: string | null,
+  ): string => {
+    if (code === "cancelled") return t("أُلغي فتح الملف. يمكنك اختيار الملف مرة أخرى.");
+    const base = code === "binary"
+      ? t("هذا الملف DXF ثنائي (Binary) ولا يمكن قراءته هنا. من AutoCAD أو Covadis: احفظه بصيغة DXF نصية (ASCII DXF) ثم حاول مرة أخرى.")
+      : t("تعذّرت قراءة هذا الملف: ليس DXF نصياً صالحاً أو لا يحتوي على عناصر رسم. احفظه من AutoCAD أو Covadis بصيغة ASCII DXF وحاول مرة أخرى.");
+    return `${fileTag(name, sizeBytes, originTag)} — ${
+      cadFileSizeVerdict(sizeBytes) === "large"
+        ? `${tk("تعذّرت قراءة هذا الملف الكبير ({size} MB) على الهاتف.", { size: formatMb(sizeBytes) })} ${base} ${shrinkGuidance()}`
+        : base
+    }`;
+  };
+
+  const load = async (
+    bytes: Uint8Array, name: string, sizeBytes = 0,
+    originTag?: string | null,
+  ): Promise<boolean> => {
+    cancelRef.current = false;
+    setParsePct(null);
+    if (!metaRef.current || metaRef.current.name !== name) {
+      metaRef.current = { name, size: sizeBytes > 0 ? sizeBytes : bytes.length };
+    }
+    setParsingInfo({ name, sizeMb: sizeBytes > 0 ? formatMb(sizeBytes) : null });
+    setError("");
+    log(`${t("بدء تحليل DXF")}: ${name} (${formatMb(bytes.length)} MB)`);
+    // Let the progress state paint before parsing starts.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    try {
+      let parsed: DxfDrawing;
+      if (bytes.length > HUGE_DXF_BYTES) {
+        // Huge DXF: streaming parse in the worker (progress + cancel),
+        // never a giant string / object graph on the main thread.
+        log(`parse: huge DXF ${formatMb(bytes.length)} MB — worker streaming parse`);
+        setParsePct(0);
+        const buffer = bytes.byteOffset === 0
+          && bytes.byteLength === bytes.buffer.byteLength
+          ? bytes.buffer as ArrayBuffer
+          : bytes.slice().buffer as ArrayBuffer;
+        const result = await parseHugeDxfFile(buffer, {
+          log,
+          onParseProgress: (pct) => setParsePct(pct),
+          isCancelled: () => cancelRef.current,
+        });
+        parsed = result.drawing;
+        log(`parse: huge DXF opened via ${result.via === "worker" ? "worker" : "main (chunked)"}`);
+      } else {
+        parsed = parseDxfBytes(bytes);
+      }
+      applyDrawing(parsed, name);
+      return true;
+    } catch (e) {
+      const cancelled = (e instanceof HugeParseError && e.code === "cancelled")
+        || (e instanceof DwgError && e.code === "cancelled");
+      log(`${t("خطأ")}: parse ${name} — ${e instanceof Error ? e.message : String(e)}`);
+      setDrawing(null);
+      if (cancelled) {
+        setError(t("أُلغي فتح الملف. يمكنك اختيار الملف مرة أخرى."));
+      } else if (e instanceof DwgError && e.code === "parse-timeout") {
+        setError(`${fileTag(name, sizeBytes, originTag)} — ${t("انتهت مهلة تحليل هذا الملف الضخم فأُوقف. جرّب تصغيره في AutoCAD أو Covadis (PURGE ثم AUDIT) أو تقسيم الطبقات، ثم حاول مرة أخرى.")}`);
+      } else if (e instanceof HugeParseError) {
+        setError(parseErrorMessage(e.code, name, sizeBytes, originTag));
+      } else {
+        setError(parseErrorMessage(
+          e instanceof DxfError && e.code === "binary" ? "binary" : "invalid",
+          name, sizeBytes, originTag,
+        ));
+      }
+      return false;
+    } finally {
+      setParsingInfo(null);
+      setParsePct(null);
+    }
+  };
+
+  const dwgErrorText = (e: unknown, file: File, versionTag?: string | null): string => {
+    const sizeBytes = file.size;
+    const large = cadFileSizeVerdict(sizeBytes) !== "ok";
+    const withGuidance = (base: string) =>
+      `${fileTag(file.name, sizeBytes, versionTag)} — ${large ? `${base} ${shrinkGuidance()}` : base}`;
+    if (e instanceof DwgError) {
+      switch (e.code) {
+        case "too-large":
+          return withGuidance(tk("تعذّر تحويل هذا الملف الكبير ({size} MB) على الهاتف: نفدت ذاكرة المحوّل أو تجاوز الحد ({limit} MB).", { size: formatMb(sizeBytes), limit: formatMb(MAX_CAD_FILE_BYTES) }));
+        case "unsupported-version":
+          return withGuidance(t("إصدار DWG هذا قديم جداً ولا يدعمه المحوّل (يدعم R13 فأحدث). افتحه في AutoCAD أو Covadis واحفظه بصيغة DXF أو DWG أحدث، ثم حاول مرة أخرى."));
+        case "load-failed":
+          return withGuidance(t("تعذّر تحميل محرّك التحويل (LibreDWG). تحقق من اتصالك بالإنترنت في أول مرة، ثم حاول مرة أخرى. أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis."));
+        case "timeout":
+          return withGuidance(t("طال تحميل محرّك التحويل أكثر من اللازم. تحقق من الاتصال وحاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis."));
+        case "convert-timeout":
+          return withGuidance(t("طال تحويل هذا الملف أكثر من اللازم فأُوقف. جرّب تصغيره في AutoCAD أو Covadis (PURGE ثم AUDIT) أو حفظه بصيغة DXF، ثم حاول مرة أخرى."));
+        case "invalid-output":
+          return withGuidance(t("تم التحويل لكن النتيجة ليست DXF صالحاً، فلم تُفتح. جرّب حفظ الملف بصيغة DXF من AutoCAD أو Covadis."));
+        case "cancelled":
+          return t("أُلغي فتح الملف. يمكنك اختيار الملف مرة أخرى.");
+        case "parse-timeout":
+          return withGuidance(t("انتهت مهلة تحليل هذا الملف الضخم فأُوقف. جرّب تصغيره في AutoCAD أو Covadis (PURGE ثم AUDIT) أو تقسيم الطبقات، ثم حاول مرة أخرى."));
+        case "not-dwg":
+          return withGuidance(t("هذا الملف ليس DWG حقيقياً رغم امتداده. تحقق من الملف، أو احفظه بصيغة DXF من AutoCAD أو Covadis."));
+        default:
+          return withGuidance(t("تعذّر تحويل هذا الـDWG: قد يكون تالفاً أو من إصدار أحدث مما يدعمه المحوّل. احفظه من AutoCAD أو Covadis بصيغة DXF وحاول مرة أخرى."));
+      }
+    }
+    return withGuidance(t("تعذّر تحويل هذا الـDWG: قد يكون تالفاً أو من إصدار أحدث مما يدعمه المحوّل. احفظه من AutoCAD أو Covadis بصيغة DXF وحاول مرة أخرى."));
+  };
+
+  const readFile = async (file: File) => {
+    // No silent path: whatever happens, the user sees a stage, the
+    // opened drawing, or an explicit error naming the file.
+    try {
+      cancelRef.current = false;
+      setParsePct(null);
+      metaRef.current = { name: file.name, size: file.size };
+      setError("");
+      setConverted(null);
+      clearWorkerDxf();
+      setSavedToLibrary(false);
+      if (cadFileSizeVerdict(file.size) === "too-large") {
+        log(`${t("خطأ")}: ${file.name} ${formatMb(file.size)} MB > ${formatMb(MAX_CAD_FILE_BYTES)} MB`);
+        setDrawing(null);
+        setError(
+          `${fileTag(file.name, file.size)} — ${tk("الملف {size} MB — كبير جداً (الحد {limit} MB).", {
+            size: formatMb(file.size), limit: formatMb(MAX_CAD_FILE_BYTES),
+          })} ${shrinkGuidance()}`,
+        );
+        return;
+      }
+      // A large file starts immediately (with the warning shown during
+      // the work) — no extra confirmation tap that can look like the
+      // file simply did not open.
+      setParsingInfo({ name: file.name, sizeMb: formatMb(file.size) });
+      log(`${t("بدء قراءة بايتات الملف")}: ${file.name} (${formatMb(file.size)} MB)`);
+      let buffer: ArrayBuffer;
+      try {
+        buffer = await withDeadline(file.arrayBuffer(), 180_000, "file read");
+      } catch (e) {
+        log(`${t("خطأ")}: read ${file.name} — ${e instanceof Error ? e.message : String(e)}`);
+        setParsingInfo(null);
+        setDrawing(null);
+        setError(
+          `${fileTag(file.name, file.size)} — ${e instanceof Error && e.message.includes("timed out")
+            ? t("انتهت مهلة قراءة الملف من الجهاز. حاول مرة أخرى، أو انسخ الملف إلى «ملفات» على الهاتف أولاً.")
+            : `${tk("تعذّرت قراءة هذا الملف الكبير ({size} MB) على الهاتف.", { size: formatMb(file.size) })} ${shrinkGuidance()}`}`,
+        );
+        return;
+      }
+      log(`${t("اكتملت قراءة البايتات")}: ${formatMb(buffer.byteLength)} MB`);
+      const versionTag = detectDwgVersion(new Uint8Array(buffer));
+      if (!versionTag) {
+        setParsingInfo(null);
+        if (/\.dwg$/i.test(file.name)) {
+          log(`${t("خطأ")}: ${file.name} — no DWG magic (AC10xx)`);
+          setDrawing(null);
+          setError(dwgErrorText(new DwgError("not-dwg"), file));
+          return;
+        }
+        log(`${t("الملف DXF — بدء التحليل")}: ${file.name}`);
+        await load(new Uint8Array(buffer), file.name, file.size);
+        return;
+      }
+      log(`${t("إصدار DWG")}: ${dwgVersionLabel(versionTag)} (${versionTag})`);
+      // DWG: convert locally; a huge converted DXF is parsed inside
+      // the worker and never crosses to the main thread (221 MB DXF
+      // on the main thread got the iOS page killed — user log).
+      setParsingInfo(null);
+      setConverting({ name: file.name, sizeMb: formatMb(file.size), stage: "loading" });
+      setDrawing(null);
+      try {
+        log(`${t("بدء التحويل")}: ${file.name}`);
+        const result = await convertDwgAndOpen(
+          buffer,
+          (stage, dxfSize) => setConverting((prev) => (prev
+            ? {
+                ...prev, stage,
+                dxfSizeMb: dxfSize ? formatMb(dxfSize) : prev.dxfSizeMb,
+              }
+            : prev)),
+          {
+            log,
+            reloadBuffer: () => withDeadline(file.arrayBuffer(), 180_000, "file re-read"),
+            onParseProgress: (pct) => setParsePct(pct),
+            isCancelled: () => cancelRef.current,
+          },
+        );
+        setEngine({ status: "ready", via: result.via, error: null });
+        log(`${t("اكتمل التحويل")}: DXF ${formatMb(result.dxfSize)} MB (${result.via === "worker" ? t("خيط منفصل") : t("الخيط الرئيسي")})`);
+        const dxfName = `${file.name.replace(/\.dwg$/i, "")}.dxf`;
+        const convertedInfo = {
+          dwgName: file.name,
+          dxfName,
+          dxfBlob: result.dxfBytes
+            ? new Blob([result.dxfBytes as BlobPart], { type: "application/dxf" })
+            : null,
+          workerHeld: result.workerHeldDxf,
+          dxfSize: result.dxfSize,
+          versionLabel: result.versionLabel,
+          via: result.via,
+        };
+        if (result.drawing) {
+          log(`${t("بدء تحليل DXF")}: ${dxfName} (${formatMb(result.dxfSize)} MB) — ${result.via === "worker" ? "worker" : "main"}`);
+          applyDrawing(result.drawing, dxfName);
+          setConverted(convertedInfo);
+          setSavedToLibrary(false);
+        } else if (result.parseError) {
+          // Converted but not displayable: say so, keep download.
+          setDrawing(null);
+          setConverted(convertedInfo);
+          setSavedToLibrary(false);
+          setError(
+            result.parseError === "cancelled"
+              ? t("أُلغي فتح الملف. يمكنك اختيار الملف مرة أخرى.")
+              : `${fileTag(file.name, file.size, result.versionTag)} — ${tk("تم التحويل إلى DXF ({size} MB) لكن تعذّر تحليله للعرض. يمكنك تنزيل نسخة DXF المحوّلة وفتحها في AutoCAD أو Covadis.", { size: formatMb(result.dxfSize) })}`,
+          );
+        } else if (result.dxfBytes) {
+          setConverting((prev) => (prev ? { ...prev, stage: "parsing" } : prev));
+          const opened = await load(result.dxfBytes, dxfName, file.size, result.versionTag);
+          if (opened) {
+            setConverted(convertedInfo);
+            setSavedToLibrary(false);
+          }
+        }
+      } catch (e) {
+        log(`${t("خطأ")}: convert ${file.name} — ${e instanceof DwgError ? e.code : e instanceof Error ? e.message : String(e)}`);
+        setConverted(null);
+        if (e instanceof DwgError && (e.code === "load-failed" || e.code === "timeout")) {
+          setEngine({ status: "failed", via: null, error: e.code });
+        }
+        setError(dwgErrorText(e, file, versionTag));
+      } finally {
+        setConverting(null);
+        setParsePct(null);
+      }
+    } catch (e) {
+      // Last-resort guard: an unexpected failure still speaks.
+      setParsingInfo(null);
+      setConverting(null);
+      setDrawing(null);
+      setError(
+        `${fileTag(file.name, file.size)} — ${t("حدث خطأ غير متوقع أثناء فتح الملف. حاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis.")}`,
+      );
+      log(`${t("خطأ")}: ${file.name} — ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  // Shared by both file inputs: react visibly the instant `change`
+  // fires, before a single byte is read or converted.
+  const onPick = (file: File | undefined) => {
+    if (!file) {
+      log(t("أُلغي اختيار الملف أو لم يُختر ملف"));
+      return;
+    }
+    setPicked({ name: file.name, sizeMb: formatMb(file.size), type: file.type || "—" });
+    log(`${t("تم اختيار الملف")}: ${file.name} · ${formatMb(file.size)} MB · type=${file.type || "—"}`);
+    if (!parsing && !converting) void readFile(file);
+  };
+
+  const cancelWork = () => {
+    cancelRef.current = true;
+    log(t("أُلغي فتح الملف. يمكنك اختيار الملف مرة أخرى."));
+    cancelCadWorkerWork(log);
+  };
+
+  // «اختبار المحرك»: convert the tiny embedded DWG sample and parse
+  // the result, proving engine + CDN/worker + parser on this device
+  // without the user's file. Every step lands in the diagnostic log.
+  const testEngine = async () => {
+    if (testState.status === "running") return;
+    setTestState({ status: "running", message: t("جارٍ اختبار المحرك…") });
+    log(`${t("بدء اختبار المحرك")}: ${TEST_DWG_NAME}`);
+    const started = Date.now();
+    try {
+      const result = await withDeadline(
+        convertDwgToDxf(testDwgBuffer(), undefined, {
+          log,
+          reloadBuffer: async () => testDwgBuffer(),
+        }),
+        240_000, "engine test",
+      );
+      const parsed = parseDxfBytes(result.dxfBytes);
+      const seconds = Math.round((Date.now() - started) / 100) / 10;
+      const message = tk(
+        "نجح اختبار المحرك: حُوّلت عيّنة DWG وفُتحت ({n} عنصراً) عبر {via} في {s} ث.",
+        {
+          n: parsed.entities.length,
+          via: result.via === "worker" ? t("خيط منفصل") : t("الخيط الرئيسي"),
+          s: seconds,
+        },
+      );
+      log(`${t("نجح اختبار المحرك")}: entities=${parsed.entities.length} via=${result.via} ${seconds}s`);
+      setEngine({ status: "ready", via: result.via, error: null });
+      setTestState({ status: "ok", message });
+    } catch (e) {
+      const detail = e instanceof DwgError ? e.code
+        : e instanceof Error ? e.message : String(e);
+      log(`${t("فشل اختبار المحرك")}: ${detail}`);
+      setTestState({
+        status: "failed",
+        message: tk("فشل اختبار المحرك: {error}", { error: detail }),
+      });
+    }
+  };
+
+  // Blank-preview auto-diagnosis: first draw after a load must paint
+  // something. If the canvas reports zero drawn entities or zero
+  // painted pixels while the file has entities, recover automatically
+  // (show all layers + fit whole drawing + thicker strokes) and say so.
+  const handleDrawn = (stats: DrawStats) => {
+    setDrawStats((prev) =>
+      prev && prev.drawn === stats.drawn && prev.culled === stats.culled
+        && prev.paintedPixels === stats.paintedPixels ? prev : stats);
+    if (!pendingBlankCheckRef.current || !drawing) return;
+    pendingBlankCheckRef.current = false;
+    log(`draw: drawn=${stats.drawn} culled=${stats.culled} paintedPx=${stats.paintedPixels} viewport=${viewportCount}`);
+    if (space === "model" && drawing.entities.length > 0 && (stats.drawn === 0 || stats.paintedPixels === 0)
+      && blankRecoveryRef.current < 2) {
+      blankRecoveryRef.current += 1;
+      log(t("المعاينة فارغة — استرجاع تلقائي: إظهار كل الطبقات وملاءمة الملف كله وخطوط أسمك"));
+      setHidden(new Set());
+      setView(fitAllView(drawing));
+      setStrokeBoost(3);
+      setRecovered(true);
+      pendingBlankCheckRef.current = true; // verify the recovery draw
+    }
+  };
+
+  const downloadConverted = async () => {
+    if (!converted) return;
+    let blob = converted.dxfBlob;
+    if (!blob) {
+      try {
+        blob = await downloadWorkerDxf(log);
+        log(`download: DXF blob received from worker (${formatMb(blob.size)} MB)`);
+      } catch (e) {
+        log(`${t("خطأ")}: download DXF — ${e instanceof Error ? e.message : String(e)}`);
+        setError(t("تعذّر تنزيل نسخة DXF المحوّلة من الذاكرة. حوّل الملف مرة أخرى ثم نزّلها مباشرة."));
+        return;
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = converted.dxfName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
+  const saveToLibrary = useMutation({
+    mutationFn: async () => {
+      if (!converted) throw new Error("no converted file");
+      if (converted.dxfSize > 8 * 1024 * 1024) {
+        throw new Error(tk(
+          "نسخة DXF المحوّلة {size} MB — أكبر من حد المكتبة (8 MB). نزّلها بزر «تنزيل DXF» بدلاً من حفظها هنا.",
+          { size: formatMb(converted.dxfSize) },
+        ));
+      }
+      const blob = converted.dxfBlob ?? await downloadWorkerDxf(log);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      return api.uploadLibraryFile({
+        name: converted.dxfName,
+        folder: "points",
+        kind: "DXF",
+        mimeType: "application/dxf",
+        dataBase64: bytesToBase64(bytes),
+      });
+    },
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+      setSavedToLibrary(true);
+      if (res.id > 0) setCurrentLibraryId(res.id);
+      if (converted && res.id > 0) {
+        setRecent((prev) => {
+          const next = prev.map((r) =>
+            r.name === converted.dwgName || r.name === converted.dxfName
+              ? { ...r, libraryId: res.id } : r);
+          saveRecent(next);
+          return next;
+        });
+      }
+    },
+    onError: (e) => setError(
+      e instanceof Error && e.message.includes("MB")
+        ? e.message
+        : t("تعذّر الحفظ في المكتبة، حاول مرة أخرى."),
+    ),
+  });
+
+  const importMutation = useMutation({
+    mutationFn: () => api.importPoints({
+      projectId: projectId ? Number(projectId) : null,
+      newProjectName: projectId ? null : newName.trim(),
+      points: points.slice(0, 5000).map((p) => ({ name: p.name, e: p.e, n: p.n, z: p.z })),
+    }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+      setImported(res);
+      setImportError("");
+    },
+    onError: () => setImportError(t("تعذّر الاستيراد، حاول مرة أخرى.")),
+  });
+
+  const submitImport = () => {
+    if (!projectId && !newName.trim()) {
+      setImportError(t("اختر مشروعاً موجوداً أو اكتب اسم مشروع جديد."));
+      return;
+    }
+    setImportError("");
+    importMutation.mutate();
+  };
+
+  const exportCsv = () => {
+    const rows = ["name,E,N,Z", ...points.map((p) => `${p.name},${p.e},${p.n},${p.z ?? ""}`)];
+    downloadText(`${fileName.replace(/\.dxf$/i, "") || "dxf"}-points.csv`, rows.join("\n"), "text/csv;charset=utf-8");
+  };
+
+  const exportProject = projects.find((p) => p.id === Number(exportProjectId)) ?? projects[0];
+  const exportPoints = exportProject
+    ? allPoints.filter((p) => p.projectId === exportProject.id)
+    : [];
+  const exportDxf = () => {
+    if (!exportProject || exportPoints.length === 0) return;
+    const dxf = generatePointsDxf(
+      exportPoints.map((p) => ({ name: p.name, e: p.e, n: p.n, z: p.z })),
+      { closedBoundary: exportClosed },
+    );
+    downloadText(`${exportProject.name}.dxf`, dxf, "application/dxf;charset=utf-8");
+  };
+
+  // ----- Measure tools -----
+  const toPlan = (clientX: number, clientY: number, rect: DOMRect): MeasurePoint => {
+    const e = view.cx + ((clientX - rect.left) / rect.width - 0.5) * view.w;
+    const n = view.cy - ((clientY - rect.top) / rect.height - 0.5) * (view.w / ASPECT);
+    const tolerance = view.w * 0.025;
+    let best: { e: number; n: number; kind: string } | null = null;
+    let bestDist = tolerance;
+    const consider = (cand: { e: number; n: number; kind: string }) => {
+      const d = Math.hypot(cand.e - e, cand.n - n);
+      if (d < bestDist) { bestDist = d; best = cand; }
+    };
+    for (const p of snapData.points) consider(p);
+    const last = measurePts[measurePts.length - 1];
+    // NEA: nearest point on a segment. PER: foot of the perpendicular
+    // from the previous measure point. TAN: tangent point on a circle
+    // from the previous measure point.
+    if (prefs.snaps.NEA || prefs.snaps.PER) {
+      for (const seg of snapData.segments) {
+        const de = seg.b.e - seg.a.e;
+        const dn = seg.b.n - seg.a.n;
+        const len2 = de * de + dn * dn;
+        if (len2 === 0) continue;
+        if (prefs.snaps.NEA) {
+          const t = Math.min(1, Math.max(0, ((e - seg.a.e) * de + (n - seg.a.n) * dn) / len2));
+          consider({ e: seg.a.e + t * de, n: seg.a.n + t * dn, kind: "NEA" });
+        }
+        if (prefs.snaps.PER && last) {
+          const t = ((last.e - seg.a.e) * de + (last.n - seg.a.n) * dn) / len2;
+          if (t >= 0 && t <= 1) {
+            consider({ e: seg.a.e + t * de, n: seg.a.n + t * dn, kind: "PER" });
+          }
+        }
+      }
+    }
+    if (prefs.snaps.TAN && last) {
+      for (const c of snapData.circles) {
+        const de = last.e - c.e;
+        const dn = last.n - c.n;
+        const dist = Math.hypot(de, dn);
+        if (dist <= c.r || dist === 0) continue;
+        const base = Math.atan2(dn, de);
+        const offset = Math.acos(Math.min(1, c.r / dist));
+        for (const sign of [1, -1]) {
+          const ang = base + sign * offset;
+          consider({ e: c.e + c.r * Math.cos(ang), n: c.n + c.r * Math.sin(ang), kind: "TAN" });
+        }
+      }
+    }
+    const found = best as { e: number; n: number; kind: string } | null;
+    return found
+      ? { e: found.e, n: found.n, snapped: true, snapKind: found.kind }
+      : { e, n, snapped: false };
+  };
+
+  const addMeasurePoint = (p: MeasurePoint) => {
+    setMeasureSaved(false);
+    setMeasurePts((prev) => {
+      if (measureMode === "distance") return prev.length >= 2 ? [p] : [...prev, p];
+      if (measureMode === "angle") return prev.length >= 3 ? [p] : [...prev, p];
+      if (measureMode === "coord") return [p];
+      return [...prev, p];
+    });
+  };
+
+  const measureDistance = measureMode === "distance" && measurePts.length === 2
+    ? distanceBearing(measurePts[0]?.e ?? 0, measurePts[0]?.n ?? 0, measurePts[1]?.e ?? 0, measurePts[1]?.n ?? 0)
+    : null;
+  const measurePolygon = measureMode === "polygon" && measurePts.length >= 3
+    ? polygonArea(measurePts)
+    : null;
+  // Angle at the middle point (point – vertex – point).
+  const measureAngle = measureMode === "angle" && measurePts.length === 3
+    ? (() => {
+        const [a, v, b] = measurePts;
+        if (!a || !v || !b) return null;
+        const v1 = { e: a.e - v.e, n: a.n - v.n };
+        const v2 = { e: b.e - v.e, n: b.n - v.n };
+        const l1 = Math.hypot(v1.e, v1.n);
+        const l2 = Math.hypot(v2.e, v2.n);
+        if (l1 === 0 || l2 === 0) return null;
+        const cos = Math.min(1, Math.max(-1, (v1.e * v2.e + v1.n * v2.n) / (l1 * l2)));
+        return { deg: (Math.acos(cos) * 180) / Math.PI, arm1: l1, arm2: l2 };
+      })()
+    : null;
+  const measureCoord = measureMode === "coord" && measurePts.length === 1
+    ? measurePts[0] ?? null
+    : null;
+  const hasMeasureResult = Boolean(
+    measureDistance || measurePolygon || measureAngle || measureCoord,
+  );
+  // Coordinate readout: UTM + Lat/Lon together for the point being
+  // picked (loupe) or the last placed point, with copy + Maps link.
+  const readoutPoint = picking ?? measureCoord
+    ?? measurePts[measurePts.length - 1] ?? null;
+  const readout = readoutPoint
+    ? coordinateReadout(readoutPoint.e, readoutPoint.n, utmZone, dec)
+    : null;
+  const measureLabel = measureDistance
+    ? `${fmt(convertLength(measureDistance.distance, prefs.lengthUnit), dec)} ${prefs.lengthUnit} · ${formatDMS(measureDistance.bearingDeg)}`
+    : measurePolygon
+      ? `${fmt(convertArea(measurePolygon.area, prefs.areaUnit), prefs.areaUnit === "ha" ? 4 : 2)} ${t(AREA_UNIT_LABEL[prefs.areaUnit])} · ${fmt(convertLength(measurePolygon.perimeter, prefs.lengthUnit), dec)} ${prefs.lengthUnit}`
+      : measureAngle
+        ? formatDMS(measureAngle.deg)
+        : measureCoord
+          ? `E=${fmt(measureCoord.e, dec)} N=${fmt(measureCoord.n, dec)}`
+          : "";
+  const pinMeasurement = () => {
+    if (!hasMeasureResult || measureMode === "none" || measureMode === "note") return;
+    setPinnedMeasurements((prev) => [...prev, {
+      id: `${Date.now()}-${prev.length}`,
+      mode: measureMode,
+      points: measurePts.map((pt) => ({
+        e: pt.e, n: pt.n, snapKind: pt.snapKind,
+      })),
+      label: measureLabel,
+      at: new Date().toISOString(),
+    }]);
+  };
+  const copyReadout = async () => {
+    if (!readout) return;
+    try {
+      await navigator.clipboard.writeText(readout.copyText);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = readout.copyText;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    setCoordCopied(true);
+    window.setTimeout(() => setCoordCopied(false), 2000);
+  };
+
+  const saveMeasure = useMutation({
+    mutationFn: () => {
+      const inputs: Record<string, string> = {
+        [t("الملف")]: fileName,
+        [t("نقاط القياس")]: measurePts
+          .map((pt, i) => `${i + 1}: E=${fmt(pt.e, dec)} N=${fmt(pt.n, dec)}${pt.snapKind ? ` (${pt.snapKind})` : ""}`)
+          .join(" · "),
+      };
+      const results: Record<string, string> = {};
+      if (measureDistance) {
+        results[`${t("المسافة المقاسة")} (${prefs.lengthUnit})`] =
+          fmt(convertLength(measureDistance.distance, prefs.lengthUnit), dec);
+        results[t("الاتجاه — Gisement")] = formatDMS(measureDistance.bearingDeg);
+        results[`ΔE / ΔN (${prefs.lengthUnit})`] =
+          `${fmt(convertLength(measureDistance.dE, prefs.lengthUnit), dec)} / ${fmt(convertLength(measureDistance.dN, prefs.lengthUnit), dec)}`;
+      } else if (measurePolygon) {
+        results[`${t("المساحة المقاسة")} (${t(AREA_UNIT_LABEL[prefs.areaUnit])})`] =
+          fmt(convertArea(measurePolygon.area, prefs.areaUnit), prefs.areaUnit === "ha" ? 4 : 2);
+        results[t("المساحة (هكتار)")] = fmt(measurePolygon.area / 10000, 4);
+        results[`${t("المحيط")} (${prefs.lengthUnit})`] =
+          fmt(convertLength(measurePolygon.perimeter, prefs.lengthUnit), dec);
+      } else if (measureAngle) {
+        results[t("الزاوية المقاسة")] = formatDMS(measureAngle.deg);
+        results[`${t("طولا الضلعين")} (${prefs.lengthUnit})`] =
+          `${fmt(convertLength(measureAngle.arm1, prefs.lengthUnit), dec)} / ${fmt(convertLength(measureAngle.arm2, prefs.lengthUnit), dec)}`;
+      } else if (measureCoord) {
+        results["E"] = fmt(measureCoord.e, dec);
+        results["N"] = fmt(measureCoord.n, dec);
+        const coordReadout = coordinateReadout(measureCoord.e, measureCoord.n, utmZone, dec);
+        if (coordReadout) {
+          results["Lat / Lon"] = `${coordReadout.lat.toFixed(7)}, ${coordReadout.lon.toFixed(7)}`;
+          results["Google Maps"] = coordReadout.mapsUrl;
+        }
+        if (measureCoord.snapKind) results[t("الالتقاط:")] = measureCoord.snapKind;
+      }
+      return api.saveCalculation({
+        type: "dxf-measure",
+        title: `${t("قياس على المخطط")} — ${fileName}`,
+        inputs, results, projectId: null,
+      });
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+      setMeasureSaved(true);
+    },
+    onError: () => setError(t("تعذّر حفظ القياس في التقارير، حاول مرة أخرى.")),
+  });
+
+  // Note pins: companion JSON in the library, tied to the file name,
+  // so the notes travel with the saved file record.
+  const saveNotesToLibrary = useMutation({
+    mutationFn: async () => {
+      if (currentLibraryId) {
+        // Pins attach to the file's own library record.
+        await api.saveLibraryNotes({
+          id: currentLibraryId,
+          notesJson: serializePlanAnnotations({
+            notes: pins, measurements: pinnedMeasurements, pdfPins,
+          }),
+        });
+        return { id: currentLibraryId };
+      }
+      const payload = JSON.stringify({
+        app: "TOPOX", file: fileName,
+        notes: pins.map((pin) => ({ e: pin.e, n: pin.n, text: pin.text, at: pin.at })),
+        measurements: pinnedMeasurements,
+      }, null, 2);
+      return api.uploadLibraryFile({
+        name: `${fileName.replace(/\.(dxf|dwg)$/i, "")}-notes.json`,
+        folder: "points", kind: "JSON", mimeType: "application/json",
+        dataBase64: bytesToBase64(new TextEncoder().encode(payload)),
+      });
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+      setNotesMsg(t("حُفظت الملاحظات في المكتبة مع اسم الملف."));
+    },
+    onError: () => setNotesMsg(t("تعذّر حفظ الملاحظات في المكتبة، حاول مرة أخرى.")),
+  });
+
+  // ----- Export current view (PNG / A4 landscape PDF) -----
+  const composeViewCanvas = (targetW: number, targetH: number, headerH: number) => {
+    const source = previewRef.current?.querySelector("canvas");
+    if (!source || source.width === 0) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.fillStyle = "#0B5D3B";
+    ctx.fillRect(0, 0, targetW, headerH);
+    ctx.fillStyle = "#F5C400";
+    ctx.fillRect(0, headerH, targetW, Math.max(3, headerH / 18));
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `700 ${Math.round(headerH * 0.42)}px 'IBM Plex Sans Arabic', sans-serif`;
+    ctx.textBaseline = "middle";
+    ctx.fillText(`TOPOX · ${fileName}`, headerH * 0.4, headerH / 2);
+    ctx.font = `600 ${Math.round(headerH * 0.3)}px 'IBM Plex Sans Arabic', sans-serif`;
+    const dateText = formatDateTime(lang, new Date().toISOString());
+    ctx.fillText(dateText, targetW - ctx.measureText(dateText).width - headerH * 0.4, headerH / 2);
+    const drawH = targetH - headerH;
+    const scale = Math.min(targetW / source.width, drawH / source.height);
+    const dw = source.width * scale;
+    const dh = source.height * scale;
+    const dx = (targetW - dw) / 2;
+    const dy = headerH + (drawH - dh) / 2;
+    ctx.drawImage(source, dx, dy, dw, dh);
+    // Overlay measure points, note pins and found-text highlight.
+    const viewH = view.w / ASPECT;
+    const X = (e: number) => dx + ((e - (view.cx - view.w / 2)) / view.w) * dw;
+    const Y = (n: number) => dy + (((view.cy + viewH / 2) - n) / viewH) * dh;
+    const r = Math.max(6, targetW / 160);
+    if (measurePts.length >= 2) {
+      ctx.strokeStyle = "#0B5D3B";
+      ctx.lineWidth = Math.max(2, targetW / 500);
+      ctx.setLineDash([10, 7]);
+      ctx.beginPath();
+      measurePts.forEach((pt, i) => {
+        if (i === 0) ctx.moveTo(X(pt.e), Y(pt.n));
+        else ctx.lineTo(X(pt.e), Y(pt.n));
+      });
+      if (measureMode === "polygon" && measurePts.length >= 3) ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    for (const pt of measurePts) {
+      ctx.fillStyle = pt.snapped ? "#16a34a" : "#F5C400";
+      ctx.beginPath();
+      ctx.arc(X(pt.e), Y(pt.n), r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (highlightText) {
+      ctx.strokeStyle = "#dc2626";
+      ctx.lineWidth = Math.max(3, targetW / 400);
+      ctx.beginPath();
+      ctx.arc(X(highlightText.e), Y(highlightText.n), r * 2.6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.font = `700 ${Math.round(r * 2.1)}px 'IBM Plex Sans Arabic', sans-serif`;
+    for (const pinned of pinnedMeasurements) {
+      if (pinned.points.length >= 2) {
+        ctx.strokeStyle = "#b45309";
+        ctx.lineWidth = Math.max(2, targetW / 450);
+        ctx.beginPath();
+        pinned.points.forEach((pt, i) => {
+          if (i === 0) ctx.moveTo(X(pt.e), Y(pt.n));
+          else ctx.lineTo(X(pt.e), Y(pt.n));
+        });
+        if (pinned.mode === "polygon" && pinned.points.length >= 3) ctx.closePath();
+        ctx.stroke();
+      }
+      const first = pinned.points[0];
+      if (first) {
+        ctx.fillStyle = "#b45309";
+        ctx.beginPath();
+        ctx.arc(X(first.e), Y(first.n), r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#10231A";
+        ctx.fillText(pinned.label, X(first.e) + r * 1.4, Y(first.n) - r * 1.2);
+      }
+    }
+    for (const pin of pins) {
+      ctx.fillStyle = "#dc2626";
+      ctx.beginPath();
+      ctx.arc(X(pin.e), Y(pin.n), r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#10231A";
+      ctx.fillText(pin.text, X(pin.e) + r * 1.4, Y(pin.n));
+    }
+    return canvas;
+  };
+  const shareOrDownload = async (blob: Blob, name: string) => {
+    const file = new File([blob], name, { type: blob.type });
+    const nav = navigator as Navigator & {
+      canShare?: (data: { files: File[] }) => boolean;
+      share?: (data: { files: File[]; title?: string }) => Promise<void>;
+    };
+    if (nav.canShare?.({ files: [file] }) && nav.share) {
+      try {
+        await nav.share({ files: [file], title: name });
+        return;
+      } catch {
+        // user dismissed the share sheet; fall through to download
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+  const exportViewPng = () => {
+    const source = previewRef.current?.querySelector("canvas");
+    if (!source) return;
+    const headerH = Math.round(source.width * 0.09);
+    const canvas = composeViewCanvas(source.width, source.height + headerH, headerH);
+    if (!canvas) return;
+    canvas.toBlob((blob) => {
+      if (!blob) { setExportMsg(t("تعذّر تصدير الصورة، حاول مرة أخرى.")); return; }
+      void shareOrDownload(blob, `${fileName.replace(/\.(dxf|dwg)$/i, "")}-view.png`);
+      setExportMsg(t("صُدّرت صورة العرض الحالي (PNG)."));
+    }, "image/png");
+  };
+  const exportViewPdf = () => {
+    // A4 landscape at ~150 dpi with the TOPOX header.
+    const canvas = composeViewCanvas(1754, 1240, 110);
+    if (!canvas) return;
+    canvas.toBlob((blob) => {
+      if (!blob) { setExportMsg(t("تعذّر تصدير PDF، حاول مرة أخرى.")); return; }
+      void blob.arrayBuffer().then((buf) => {
+        const pdf = assemblePdf([{
+          data: new Uint8Array(buf), w: canvas.width, h: canvas.height,
+          landscape: true,
+        }]);
+        downloadBytes(
+          `${fileName.replace(/\.(dxf|dwg)$/i, "")}-view.pdf`, pdf, "application/pdf",
+        );
+        setExportMsg(t("صُدّر العرض الحالي PDF (A4 أفقي)."));
+      });
+    }, "image/jpeg", 0.92);
+  };
+
+  // ----- Recent files: reopen from library storage when saved -----
+  const recentLibraryItem = (entry: RecentFile) =>
+    library.find((item) => item.id === entry.libraryId && item.hasFile && item.url)
+    ?? library.find((item) => item.hasFile && item.url
+      && (item.name === entry.name
+        || item.name === entry.name.replace(/\.dwg$/i, ".dxf")))
+    ?? null;
+  const reopenRecent = async (entry: RecentFile) => {
+    const item = recentLibraryItem(entry);
+    if (!item?.url) return;
+    try {
+      const response = await fetch(item.url);
+      if (!response.ok) throw new Error(String(response.status));
+      const blob = await response.blob();
+      onPick(new File([blob], item.name, { type: blob.type }));
+    } catch {
+      setError(tk("تعذّرت إعادة فتح {name} من المكتبة. اختره من الجهاز مرة أخرى.", { name: entry.name }));
+    }
+  };
+  const clearRecent = () => {
+    setRecent([]);
+    saveRecent([]);
+  };
+
+  const layoutNames = drawing
+    ? (drawing.layouts && drawing.layouts.length > 0
+        ? drawing.layouts
+        : (drawing.paperEntities?.length ?? 0) > 0 ? ["Layout1"] : [])
+    : [];
+  const switchSpace = (next: string) => {
+    if (!drawing) return;
+    setSpace(next);
+    setMeasurePts([]);
+    setHighlightText(null);
+    if (next === "model") setView(fitView(drawing));
+    else {
+      const entities = (drawing.paperEntities ?? []).filter(
+        (e) => !e.layout || e.layout === next,
+      );
+      setView(fitEntities(entities, drawing.paperBounds ?? null));
+    }
+  };
+
+  const unitsLabel = drawing ? insunitsLabel(drawing.units) : null;
+  const visibleLayers = drawing
+    ? drawing.layers.filter((l) => l.name.toLowerCase().includes(layerQuery.trim().toLowerCase()))
+    : [];
+
+  const exportCard = (
+    <Card>
+      <h2 className="mb-1 flex items-center gap-2 text-lg font-bold">
+        <FileDown size={22} aria-hidden /> {t("تصدير DXF من مشروع")}
+      </h2>
+      <p className="mb-3 text-sm text-[var(--dim)]">
+        {t("يكتب ملف DXF نصياً من نقاط مشروعك: نقاط على طبقة POINTS وأسماؤها على TEXT، يفتح في AutoCAD وCovadis.")}
+      </p>
+      {projects.length === 0 ? (
+        <p className="text-sm text-[var(--dim)]">{t("لا مشاريع بعد. أنشئ مشروعاً وأضف نقاطه أولاً.")}</p>
+      ) : (
+        <div className="space-y-3">
+          <Field label={t("المشروع")}>
+            <select
+              aria-label={t("مشروع التصدير")}
+              value={exportProject ? String(exportProject.id) : ""}
+              onChange={(e) => setExportProjectId(e.target.value)}
+              className={inputClass}
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </Field>
+          <label className="flex min-h-11 cursor-pointer items-center gap-3">
+            <input
+              type="checkbox"
+              checked={exportClosed}
+              onChange={(e) => setExportClosed(e.target.checked)}
+              aria-label={t("إضافة حدود مغلقة تصل النقاط بالترتيب")}
+              className="h-6 w-6 shrink-0 accent-[#F5C400]"
+            />
+            <span className="font-semibold">{t("إضافة حدود مغلقة تصل النقاط بالترتيب (طبقة BOUNDARY)")}</span>
+          </label>
+          <PrimaryButton onClick={exportDxf} disabled={exportPoints.length === 0}>
+            <Download size={20} aria-hidden />
+            {t("تنزيل DXF")} (<span className="num">{exportPoints.length}</span> {t("نقطة")})
+          </PrimaryButton>
+          {exportPoints.length === 0 && (
+            <p className="text-sm text-[var(--dim)]">{t("هذا المشروع بلا نقاط بعد.")}</p>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+
+  return (
+    <div>
+      <ScreenHeader
+        title={t("قراءة DXF / DWG")}
+        subtitle={t("فتح ملف DXF أو DWG من AutoCAD أو Covadis: يُحوَّل DWG إلى DXF مباشرة هنا، ثم معاينة المخطط والطبقات واستخراج النقاط")}
+        onBack={onBack}
+      />
+      <div className="space-y-4">
+        <label
+          htmlFor="topox-cad-file"
+          aria-label={t("اختر ملف DXF أو DWG")}
+          aria-disabled={parsing || converting !== null}
+          onClick={(e) => {
+            if (parsing || converting) { e.preventDefault(); return; }
+            log(t("فتح منتقي الملفات"));
+          }}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            const file = e.dataTransfer.files[0];
+            if (file) onPick(file);
+          }}
+          className={`block cursor-pointer rounded-[var(--radius)] border-2 border-dashed p-6 text-center transition ${
+            dragOver ? "border-[var(--accent)] bg-[var(--accent)]/10" : "border-[var(--border)] bg-[var(--surface)]"
+          }`}
+        >
+          {converting ? (
+            <>
+              <LoaderCircle size={36} aria-hidden className="mx-auto animate-spin text-[var(--accent-ink)]" />
+              <p role="status" className="mt-2 text-lg font-bold">
+                {converting.stage === "loading"
+                  ? tk("جارٍ تحميل محرّك التحويل لملف {size} MB…", { size: converting.sizeMb })
+                  : converting.stage === "parsing"
+                    ? tk("جارٍ تحليل DXF الضخم ({size} MB) في خيط منفصل… {pct}٪", {
+                        size: converting.dxfSizeMb ?? converting.sizeMb,
+                        pct: parsePct ?? 0,
+                      })
+                    : tk("جارٍ تحويل ملف {size} MB… قد يستغرق وقتاً", { size: converting.sizeMb })}
+              </p>
+              <p className="num mt-1 font-semibold">
+                {converting.name} · {converting.sizeMb} MB
+              </p>
+              <ProgressBar
+                label={t("جارٍ تحويل DWG إلى DXF…")}
+                pct={converting.stage === "parsing" ? parsePct : null}
+              />
+              <p className="num mt-2 text-sm font-semibold text-[var(--dim)]" role="status">
+                {tk("الوقت المنقضي: {s} ث", { s: elapsedSec })}
+              </p>
+              <p className="mt-1 text-xs text-[var(--dim)]">
+                {t("التحويل يتم على جهازك فقط، ولا يُرفع الملف إلى أي مكان. أول مرة قد تستغرق تحميل المحرّك لحظات.")}
+              </p>
+              {Number.parseFloat(converting.sizeMb) > 50 && (
+                <p className="mt-1 flex items-start justify-center gap-1 text-xs font-semibold text-[var(--accent-ink)]">
+                  <AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />
+                  <span>{t("قد يستغرق التحويل والفتح وقتاً على الهاتف، وقد تُعرض أول العناصر فقط لحماية الأداء — لكن النقاط وملخص الطبقات يُستخرجان من الملف كله.")}</span>
+                </p>
+              )}
+            </>
+          ) : parsing ? (
+            <>
+              <LoaderCircle size={36} aria-hidden className="mx-auto animate-spin text-[var(--accent-ink)]" />
+              <p role="status" className="mt-2 text-lg font-bold">
+                {parsingInfo?.sizeMb
+                  ? tk("جارٍ قراءة ملف {size} MB وتحليل عناصره… قد يستغرق وقتاً", { size: parsingInfo.sizeMb })
+                  : t("جارٍ قراءة الملف وتحليل عناصره…")}
+              </p>
+              {parsingInfo && (
+                <p className="num mt-1 font-semibold">
+                  {parsingInfo.name}
+                  {parsingInfo.sizeMb ? ` · ${parsingInfo.sizeMb} MB` : ""}
+                </p>
+              )}
+              <ProgressBar label={t("جارٍ قراءة الملف وتحليل عناصره…")} pct={parsePct} />
+              {parsePct !== null && (
+                <p className="num mt-1 text-sm font-bold text-[var(--accent-ink)]" role="status">
+                  {tk("جارٍ تحليل الملف الضخم في خيط منفصل… {pct}٪", { pct: parsePct })}
+                </p>
+              )}
+              <p className="num mt-2 text-sm font-semibold text-[var(--dim)]" role="status">
+                {tk("الوقت المنقضي: {s} ث", { s: elapsedSec })}
+              </p>
+            </>
+          ) : (
+            <>
+              <Upload size={36} aria-hidden className="mx-auto text-[var(--accent-ink)]" />
+              <p className="mt-2 text-lg font-bold">{t("اختر ملف DXF أو DWG")}</p>
+              <p className="text-sm text-[var(--dim)]">{t("أو اسحب الملف وأفلته هنا")}</p>
+              <p className="mt-1 flex items-center justify-center gap-1.5 text-sm font-semibold text-[var(--accent-ink)]">
+                <ArrowRightLeft size={16} aria-hidden />
+                {t("ملف DWG يُحوَّل إلى DXF مباشرة ويُفتح هنا")}
+              </p>
+              <p className="mt-1 text-xs text-[var(--dim)]">
+                {t("يدعم DXF نصياً (ASCII) وDWG من R13 إلى 2018 حتى 100 MB: بلوكات، منحنيات، تظليل، أبعاد، نصوص ونقاط. التحويل على جهازك فقط.")}
+              </p>
+            </>
+          )}
+          {picked && (
+            <p role="status" className="num mt-3 rounded-xl bg-[var(--success)]/12 px-3 py-2 font-bold text-[var(--success)]">
+              {tk("تم اختيار الملف: {name} · {size} MB", { name: picked.name, size: picked.sizeMb })}
+            </p>
+          )}
+          {fileName && !converting && <p className="num mt-2 font-bold text-[var(--accent-ink)]">{fileName}</p>}
+        </label>
+        {busy && (
+          <GhostButton onClick={cancelWork}>
+            <XIcon /> {t("إلغاء")}
+          </GhostButton>
+        )}
+        {/* accept keeps .dwg/.dxf first plus a wildcard fallback; iOS
+            Files can still grey out unknown extensions, so the
+            any-file input below is the escape hatch. */}
+        <input
+          ref={fileRef}
+          id="topox-cad-file"
+          type="file"
+          accept=".dwg,.dxf,*/*"
+          aria-label={t("اختر ملف DXF أو DWG")}
+          className="sr-only"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            onPick(file);
+          }}
+        />
+        <input
+          ref={anyFileRef}
+          id="topox-any-file"
+          type="file"
+          accept="*/*"
+          aria-label={t("لا يظهر ملفك في المنتقي؟ اختر أي ملف")}
+          className="sr-only"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            onPick(file);
+          }}
+        />
+
+        <Card className="!p-4">
+          <p
+            role="status"
+            className={`flex items-center gap-2 font-bold ${engine.status === "failed" ? "text-[var(--danger)]" : "text-[var(--success)]"}`}
+          >
+            {engine.status === "loading"
+              ? <LoaderCircle size={20} aria-hidden className="animate-spin" />
+              : engine.status === "ready"
+                ? <Check size={20} aria-hidden />
+                : <AlertTriangle size={20} aria-hidden />}
+            <span>
+              {engine.status === "ready"
+                ? tk("محرّك تحويل DWG جاهز عبر {via}", {
+                    via: engine.via === "worker" ? t("خيط منفصل") : t("الخيط الرئيسي"),
+                  })
+                : engine.status === "loading"
+                  ? t("جارٍ تجهيز محرّك تحويل DWG…")
+                  : tk("تعذّر تجهيز محرّك تحويل DWG: {error} — تحقق من الاتصال ثم أعد المحاولة.", {
+                      error: engine.error ?? "?",
+                    })}
+            </span>
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {engine.status === "failed" && (
+              <GhostButton onClick={probeEngine}>
+                {t("إعادة محاولة تجهيز المحرّك")}
+              </GhostButton>
+            )}
+            <GhostButton onClick={() => void testEngine()}>
+              {testState.status === "running"
+                ? <LoaderCircle size={18} aria-hidden className="animate-spin" />
+                : <FlaskConical size={18} aria-hidden />}
+              {testState.status === "running" ? t("جارٍ اختبار المحرك…") : t("اختبار المحرك")}
+            </GhostButton>
+            <label
+              htmlFor="topox-any-file"
+              onClick={() => log(t("فتح منتقي الملفات"))}
+              className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-semibold ring-1 ring-[var(--border)] transition active:scale-[0.98]"
+            >
+              <Upload size={18} aria-hidden />
+              {t("لا يظهر ملفك في المنتقي؟ اختر أي ملف")}
+            </label>
+          </div>
+          {testState.message && (
+            <p
+              role="status"
+              className={`mt-2 text-sm font-bold ${testState.status === "failed" ? "text-[var(--danger)]" : "text-[var(--success)]"}`}
+            >
+              {testState.message}
+            </p>
+          )}
+        </Card>
+
+        {recent.length > 0 && (
+          <Card className="!p-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 font-bold">
+                <History size={20} aria-hidden /> {t("ملفات حديثة")}
+              </h2>
+              <button
+                type="button"
+                onClick={clearRecent}
+                aria-label={t("مسح قائمة الملفات الحديثة")}
+                className="flex items-center gap-1 rounded-full px-3 py-2 text-sm font-bold text-[var(--dim)] ring-1 ring-[var(--border)] active:scale-95"
+              >
+                <Trash2 size={16} aria-hidden /> {t("مسح القائمة")}
+              </button>
+            </div>
+            <ul className="mt-1 divide-y divide-[var(--border)]">
+              {recent.map((entry) => {
+                const item = recentLibraryItem(entry);
+                return (
+                  <li key={`${entry.name}-${entry.at}`} className="flex items-center gap-2 py-2">
+                    <span className="min-w-0 flex-1">
+                      <span className="num block truncate font-bold">{entry.name}</span>
+                      <span className="flex items-center gap-1 text-xs text-[var(--dim)]">
+                        <Clock size={13} aria-hidden />
+                        <span className="num">{formatMb(entry.size)} MB · {formatDateTime(lang, entry.at)}</span>
+                        {item
+                          ? <span className="font-semibold text-[var(--success)]">· {t("محفوظ في المكتبة")}</span>
+                          : <span>· {t("غير محفوظ في المكتبة")}</span>}
+                      </span>
+                    </span>
+                    {item ? (
+                      <button
+                        type="button"
+                        onClick={() => void reopenRecent(entry)}
+                        aria-label={`${t("إعادة فتح")} ${entry.name}`}
+                        className="flex h-11 shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] active:scale-95"
+                      >
+                        {t("فتح")}
+                      </button>
+                    ) : (
+                      <label
+                        htmlFor="topox-cad-file"
+                        onClick={() => log(t("فتح منتقي الملفات"))}
+                        aria-label={`${t("اختر من الجهاز")} ${entry.name}`}
+                        className="flex h-11 shrink-0 cursor-pointer items-center gap-1 rounded-full px-4 font-bold ring-1 ring-[var(--border)] active:scale-95"
+                      >
+                        {t("من الجهاز")}
+                      </label>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-1 text-xs text-[var(--dim)]">
+              {t("الملف المحفوظ في المكتبة يُعاد فتحه مباشرة؛ غير المحفوظ تختاره من الجهاز.")}
+            </p>
+          </Card>
+        )}
+
+        <Card className="!p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 font-bold">
+              <Activity size={20} aria-hidden /> {t("سجل التشخيص")}
+            </h2>
+            <button
+              type="button"
+              onClick={clearDiag}
+              aria-label={t("مسح السجل")}
+              className="flex items-center gap-1 rounded-full px-3 py-2 text-sm font-bold text-[var(--dim)] ring-1 ring-[var(--border)] active:scale-95"
+            >
+              <Trash2 size={16} aria-hidden /> {t("مسح السجل")}
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-[var(--dim)]">
+            {t("صوّر هذا السجل وأرسله إذا لم يفتح الملف، فهو يبيّن آخر خطوة وصل إليها التطبيق.")}
+          </p>
+          <div
+            role="log"
+            aria-label={t("سجل التشخيص")}
+            className="mt-2 max-h-56 overflow-y-auto rounded-xl bg-[var(--surface-alt)] p-3 font-mono text-[11px] leading-relaxed ring-1 ring-[var(--border)]"
+          >
+            {diag.length === 0
+              ? <p className="text-[var(--dim)]">—</p>
+              : diag.map((entry, i) => (
+                <p key={i} dir="auto" className="break-words">
+                  <span className="num text-[var(--dim)]">{entry.at}</span>{" "}
+                  <span>{entry.msg}</span>
+                </p>
+              ))}
+          </div>
+        </Card>
+
+        {!drawing && !parsing && !converting && (
+          <GhostButton onClick={() => void load(new TextEncoder().encode(SAMPLE_DXF), "exemple-parcelle.dxf")}>
+            {t("تجربة بمثال جاهز")}
+          </GhostButton>
+        )}
+        <div ref={errorRef}>
+          <ErrorText>{error}</ErrorText>
+        </div>
+        {!drawing && !converting && !converted && exportCard}
+
+        {converted && !converting && (
+          <Card className="!p-4">
+            <p className="flex flex-wrap items-center gap-2 font-bold">
+              <span className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 py-1 text-sm text-[var(--on-accent)]">
+                <ArrowRightLeft size={15} aria-hidden /> {t("حُوّل من DWG")}
+              </span>
+              <span className="num">{converted.dwgName}</span>
+              <span className="text-sm font-semibold text-[var(--dim)]">
+                DWG <span className="num">{converted.versionLabel}</span> ← DXF
+              </span>
+            </p>
+            <p className="mt-1 text-sm text-[var(--dim)]">
+              {t("حُوّل الملف على جهازك وفُتح مباشرة في القارئ. نزّل نسخة DXF أو احفظ الملف نفسه في المكتبة.")}{" "}
+              {tk("حُوّل عبر {via}.", {
+                via: converted.via === "worker" ? t("خيط منفصل") : t("الخيط الرئيسي"),
+              })}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <PrimaryButton
+                onClick={() => void downloadConverted()}
+              >
+                <Download size={19} aria-hidden /> {t("تنزيل DXF")}
+              </PrimaryButton>
+              <GhostButton
+                onClick={() => { if (!saveToLibrary.isPending && !savedToLibrary) saveToLibrary.mutate(); }}
+              >
+                {savedToLibrary ? <Check size={18} aria-hidden /> : <Save size={18} aria-hidden />}
+                {savedToLibrary ? t("حُفظ في المكتبة") : t("حفظ في المكتبة")}
+              </GhostButton>
+            </div>
+          </Card>
+        )}
+
+        {drawing && (
+          <Card className="!p-4">
+            <p className="flex items-start gap-2 font-bold">
+              <AlertTriangle size={22} aria-hidden className="mt-0.5 shrink-0 text-[var(--accent-ink)]" />
+              <span>{t("تشخيص عرض الملف")}</span>
+            </p>
+            <div className="mt-2 space-y-1 text-sm">
+              <ResultRow label={t("عناصر الملف")} value={String(drawing.totalEntities)} />
+              <ResultRow label={t("عناصر معروضة")} value={`${visibleCount} / ${drawing.entities.length}`} />
+              <ResultRow label={t("الطبقات")} value={String(drawing.layers.length)} />
+              <ResultRow label={t("عناصر داخل العرض الحالي")} value={String(viewportCount)} />
+              {drawStats && (
+                <ResultRow
+                  label={t("عناصر رُسمت فعلاً / بكسلات مرسومة")}
+                  value={`${drawStats.drawn} / ${drawStats.paintedPixels}`}
+                />
+              )}
+              <ResultRow
+                label={t("العناصر حسب النوع")}
+                value={Object.entries(entityKindCounts(drawing.entities))
+                  .map(([k, v]) => `${k}=${v}`).join(" · ")}
+              />
+              {drawing.bounds && (
+                <ResultRow
+                  label={t("حدود المخطط")}
+                  value={`E ${fmt(drawing.bounds.minE, dec)}…${fmt(drawing.bounds.maxE, dec)} · N ${fmt(drawing.bounds.minN, dec)}…${fmt(drawing.bounds.maxN, dec)}`}
+                />
+              )}
+            </div>
+            {recovered && (
+              <p className="mt-2 text-sm font-semibold text-[var(--accent-ink)]">
+                {t("كانت المعاينة فارغة فطُبّق استرجاع تلقائي: إظهار كل الطبقات وملاءمة الملف كله وخطوط أسمك.")}
+              </p>
+            )}
+            {visibleCount === 0 && (
+              <p className="mt-2 text-sm font-semibold text-[var(--danger)]">
+                {t("لا عناصر ظاهرة الآن: كل الطبقات مخفية أو العناصر خارج العرض. جرّب إظهار كل الطبقات وملاءمة العرض.")}
+              </p>
+            )}
+            {drawing.paperSpaceOnly && (
+              <p className="mt-2 text-sm text-[var(--dim)]">
+                {t("هذا الملف يحتوي على فضاء الورق فقط (إطار وجدول)، دون عناصر في فضاء النموذج. المعروض هو فضاء الورق نفسه.")}
+              </p>
+            )}
+            {!drawing.paperSpaceOnly && drawing.paperSpaceEntities > 0 && (
+              <p className="mt-2 text-sm text-[var(--dim)]">
+                {tk("وُجدت {n} عنصراً في فضاء الورق (إطار/جدول) فلم تُعرض مع المخطط حتى لا تُفسد ملاءمة العرض.", { n: drawing.paperSpaceEntities })}
+              </p>
+            )}
+            {drawing.hugeMode && (
+              <p className="mt-2 text-sm font-semibold text-[var(--accent-ink)]">
+                {tk("ملف ضخم: فُتح بوضع خفيف على الذاكرة في خيط منفصل — عُرضت عيّنة من العناصر ({shown} من {total})، لكن النقاط ({points}) والطبقات والحدود مستخرجة من الملف كله.", {
+                  shown: drawing.entities.length,
+                  total: drawing.totalEntities,
+                  points: drawing.totalPoints ?? drawing.collectedPoints.length,
+                })}
+              </p>
+            )}
+            {fitInfo?.outliersTrimmed && (
+              <p className="mt-2 text-sm text-[var(--dim)]">
+                {t("وُجدت عناصر بعيدة جداً عن المخطط، فتم تجاهلها عند ملاءمة العرض حتى يظهر المخطط بوضوح.")}
+              </p>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <PrimaryButton onClick={() => setHidden(new Set())}>
+                <Eye size={19} aria-hidden /> {t("إظهار كل الطبقات")}
+              </PrimaryButton>
+              <GhostButton onClick={() => setView(fitView(drawing))}>
+                <Maximize2 size={19} aria-hidden /> {t("ملاءمة العرض")}
+              </GhostButton>
+              <GhostButton onClick={() => { setHidden(new Set()); setView(fitAllView(drawing)); setStrokeBoost(3); }}>
+                <Focus size={19} aria-hidden /> {t("ملاءمة الملف كله وخطوط أسمك")}
+              </GhostButton>
+            </div>
+          </Card>
+        )}
+
+        {drawing && (
+          <>
+            <Card className="!p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
+                <h2 className="font-bold">{t("معاينة المخطط")}</h2>
+                <div className="flex gap-1">
+                  <button type="button" aria-label={t("تكبير")} onClick={() => setView((v) => ({ ...v, w: v.w / 1.4 }))}
+                    className="flex h-11 w-11 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95">
+                    <ZoomIn size={20} aria-hidden />
+                  </button>
+                  <button type="button" aria-label={t("تصغير")} onClick={() => setView((v) => ({ ...v, w: v.w * 1.4 }))}
+                    className="flex h-11 w-11 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95">
+                    <ZoomOut size={20} aria-hidden />
+                  </button>
+                  <button type="button" aria-label={t("ملاءمة الشاشة")} onClick={() => setView(fitView(drawing))}
+                    className="flex h-11 w-11 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95">
+                    <Maximize2 size={20} aria-hidden />
+                  </button>
+                </div>
+              </div>
+              <div className="mb-2 flex flex-wrap items-center gap-2 px-1" role="tablist" aria-label={t("فضاء الرسم")}>
+                <button
+                  type="button" role="tab" aria-selected={space === "model"}
+                  onClick={() => switchSpace("model")}
+                  className={`rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
+                    space === "model"
+                      ? "bg-[var(--navy-2)] text-[var(--on-navy)] ring-[var(--navy-2)]"
+                      : "ring-[var(--border)]"
+                  }`}
+                >
+                  Model
+                </button>
+                {layoutNames.map((name) => (
+                  <button
+                    key={name}
+                    type="button" role="tab" aria-selected={space === name}
+                    onClick={() => switchSpace(name)}
+                    className={`num rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
+                      space === name
+                        ? "bg-[var(--navy-2)] text-[var(--on-navy)] ring-[var(--navy-2)]"
+                        : "ring-[var(--border)]"
+                    }`}
+                  >
+                    {name}
+                  </button>
+                ))}
+                {space !== "model" && layoutNames.length > 1
+                  && (drawing.paperEntities ?? []).some((e) => !e.layout) && (
+                  <span className="w-full text-xs font-semibold text-[var(--accent-ink)]">
+                    {t("بعض عناصر فضاء الورق بلا اسم تخطيط في الملف، فلا يمكن فصل محتويات كل تخطيط بدقة — تُعرض معاً.")}
+                  </span>
+                )}
+                <span className="text-xs text-[var(--dim)]">
+                  {layoutNames.length === 0
+                    ? t("لا تخطيطات (Layouts) في هذا الملف — فضاء النموذج فقط.")
+                    : space === "model"
+                      ? t("فضاء النموذج")
+                      : tk("فضاء الورق: {name} ({n} عنصراً)", { name: space, n: shownEntities.length })}
+                </span>
+                <span className="ms-auto flex gap-1">
+                  <button type="button" aria-label={t("تصدير العرض الحالي PNG")} onClick={exportViewPng}
+                    className="flex h-11 items-center gap-1 rounded-full px-3 font-bold ring-1 ring-[var(--border)] active:scale-95">
+                    <FileImage size={18} aria-hidden /> PNG
+                  </button>
+                  <button type="button" aria-label={t("تصدير العرض الحالي PDF")} onClick={exportViewPdf}
+                    className="flex h-11 items-center gap-1 rounded-full px-3 font-bold ring-1 ring-[var(--border)] active:scale-95">
+                    <Share2 size={18} aria-hidden /> PDF
+                  </button>
+                </span>
+              </div>
+              {exportMsg && (
+                <p role="status" className="px-1 pb-2 text-sm font-bold text-[var(--success)]">{exportMsg}</p>
+              )}
+              <div className="mb-2 flex flex-wrap gap-2 px-1" role="tablist" aria-label={t("أدوات القياس")}>
+                <button
+                  type="button" role="tab" aria-selected={measureMode === "distance"}
+                  onClick={() => { setMeasureMode(measureMode === "distance" ? "none" : "distance"); setMeasurePts([]); }}
+                  className={`flex items-center gap-1 rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
+                    measureMode === "distance"
+                      ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]"
+                      : "ring-[var(--border)]"
+                  }`}
+                >
+                  <Ruler size={18} aria-hidden /> {t("قياس مسافة واتجاه")}
+                </button>
+                <button
+                  type="button" role="tab" aria-selected={measureMode === "polygon"}
+                  onClick={() => { setMeasureMode(measureMode === "polygon" ? "none" : "polygon"); setMeasurePts([]); }}
+                  className={`flex items-center gap-1 rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
+                    measureMode === "polygon"
+                      ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]"
+                      : "ring-[var(--border)]"
+                  }`}
+                >
+                  <Shapes size={18} aria-hidden /> {t("قياس مساحة")}
+                </button>
+                <button
+                  type="button" role="tab" aria-selected={measureMode === "angle"}
+                  onClick={() => { setMeasureMode(measureMode === "angle" ? "none" : "angle"); setMeasurePts([]); }}
+                  className={`flex items-center gap-1 rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
+                    measureMode === "angle"
+                      ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]"
+                      : "ring-[var(--border)]"
+                  }`}
+                >
+                  <Triangle size={18} aria-hidden /> {t("قياس زاوية")}
+                </button>
+                <button
+                  type="button" role="tab" aria-selected={measureMode === "coord"}
+                  onClick={() => { setMeasureMode(measureMode === "coord" ? "none" : "coord"); setMeasurePts([]); }}
+                  className={`flex items-center gap-1 rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
+                    measureMode === "coord"
+                      ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]"
+                      : "ring-[var(--border)]"
+                  }`}
+                >
+                  <Crosshair size={18} aria-hidden /> {t("إحداثيات نقطة")}
+                </button>
+                <button
+                  type="button" role="tab" aria-selected={measureMode === "note"}
+                  onClick={() => { setMeasureMode(measureMode === "note" ? "none" : "note"); setPendingPin(null); }}
+                  className={`flex items-center gap-1 rounded-full px-4 py-2.5 font-bold ring-1 active:scale-95 ${
+                    measureMode === "note"
+                      ? "bg-[var(--accent)] text-[var(--on-accent)] ring-[var(--accent)]"
+                      : "ring-[var(--border)]"
+                  }`}
+                >
+                  <MapPin size={18} aria-hidden /> {t("ملاحظة على المخطط")}
+                </button>
+                {measurePts.length > 0 && (
+                  <>
+                    <button
+                      type="button" aria-label={t("تراجع عن آخر نقطة قياس")}
+                      onClick={() => setMeasurePts(measurePts.slice(0, -1))}
+                      className="flex h-11 w-11 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95"
+                    >
+                      <Undo2 size={19} aria-hidden />
+                    </button>
+                    <button
+                      type="button" aria-label={t("مسح القياس")}
+                      onClick={() => setMeasurePts([])}
+                      className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--danger)] ring-1 ring-[var(--danger)]/40 active:scale-95"
+                    >
+                      <Eraser size={19} aria-hidden />
+                    </button>
+                  </>
+                )}
+              </div>
+              <div
+                ref={previewRef}
+                className="relative aspect-[4/3] w-full touch-none overflow-hidden rounded-xl ring-1 ring-[var(--border)]"
+                style={{ background: "#fdfefe" }}
+                  onPointerDown={(e) => {
+                    (e.target as Element).setPointerCapture(e.pointerId);
+                    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                    const pts = [...pointersRef.current.values()];
+                    gestureRef.current = {
+                      startView: view,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      pinchDist: pts.length === 2
+                        ? Math.hypot((pts[0]?.x ?? 0) - (pts[1]?.x ?? 0), (pts[0]?.y ?? 0) - (pts[1]?.y ?? 0))
+                        : 0,
+                    };
+                    // Loupe while picking: the magnifier follows the
+                    // snapped point from touch-down until release.
+                    if (measureMode !== "none" && pts.length === 1) {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setPicking(toPlan(e.clientX, e.clientY, rect));
+                    } else if (pts.length === 2) {
+                      setPicking(null);
+                    }
+                  }}
+                  onPointerMove={(e) => {
+                    if (!pointersRef.current.has(e.pointerId)) return;
+                    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                    const gesture = gestureRef.current;
+                    if (!gesture) return;
+                    const pts = [...pointersRef.current.values()];
+                    if (pts.length === 2 && gesture.pinchDist > 0) {
+                      const dist = Math.hypot(
+                        (pts[0]?.x ?? 0) - (pts[1]?.x ?? 0),
+                        (pts[0]?.y ?? 0) - (pts[1]?.y ?? 0),
+                      );
+                      if (dist > 0) {
+                        setView({ ...gesture.startView, w: gesture.startView.w * (gesture.pinchDist / dist) });
+                      }
+                      return;
+                    }
+                    if (measureMode !== "none") {
+                      // Drag-to-pick under the loupe; release places.
+                      if (pts.length === 1) {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setPicking(toPlan(e.clientX, e.clientY, rect));
+                      }
+                      return;
+                    }
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const unitsPerPx = gesture.startView.w / rect.width;
+                    setView({
+                      ...gesture.startView,
+                      cx: gesture.startView.cx - (e.clientX - gesture.startX) * unitsPerPx,
+                      cy: gesture.startView.cy + (e.clientY - gesture.startY) * unitsPerPx,
+                    });
+                  }}
+                  onPointerUp={(e) => {
+                    const gesture = gestureRef.current;
+                    const wasSingle = pointersRef.current.size === 1;
+                    pointersRef.current.delete(e.pointerId);
+                    if (pointersRef.current.size === 0) gestureRef.current = null;
+                    if (measureMode !== "none" && wasSingle && gesture && gesture.pinchDist === 0) {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pt = toPlan(e.clientX, e.clientY, rect);
+                      if (measureMode === "note") {
+                        setPendingPin({ e: pt.e, n: pt.n });
+                        setNotesMsg("");
+                      } else {
+                        addMeasurePoint(pt);
+                      }
+                    }
+                    if (pointersRef.current.size === 0) setPicking(null);
+                  }}
+                  onPointerCancel={(e) => {
+                    pointersRef.current.delete(e.pointerId);
+                    if (pointersRef.current.size === 0) {
+                      gestureRef.current = null;
+                      setPicking(null);
+                    }
+                  }}
+                  onWheel={(e) => {
+                    setView((v) => ({ ...v, w: v.w * (e.deltaY > 0 ? 1.15 : 1 / 1.15) }));
+                  }}
+              >
+                <DxfCanvas
+                  entities={shownEntities}
+                  bboxes={bboxes}
+                  view={view}
+                  aspect={ASPECT}
+                  hidden={hidden}
+                  layerColor={layerColor}
+                  layerLinetype={layerLinetype}
+                  prefs={prefs}
+                  strokeBoost={strokeBoost}
+                  ariaLabel={t("معاينة المخطط")}
+                  className="absolute inset-0 h-full w-full"
+                  onDrawn={handleDrawn}
+                />
+                <svg
+                  viewBox={`${view.cx - view.w / 2} ${-view.cy - view.w / ASPECT / 2} ${view.w} ${view.w / ASPECT}`}
+                  className="pointer-events-none absolute inset-0 h-full w-full"
+                  aria-hidden
+                >
+                  {measurePts.length > 0 && (
+                    <g>
+                      {measureMode === "polygon" && measurePts.length >= 3 ? (
+                        <polygon
+                          points={measurePts.map((p) => `${p.e},${-p.n}`).join(" ")}
+                          fill="#F5C40033" stroke="#0B5D3B" strokeWidth={view.w / 160}
+                          strokeLinejoin="round"
+                        />
+                      ) : measurePts.length >= 2 ? (
+                        <polyline
+                          points={measurePts.map((p) => `${p.e},${-p.n}`).join(" ")}
+                          fill="none" stroke="#0B5D3B" strokeWidth={view.w / 160}
+                          strokeLinejoin="round" strokeDasharray={`${view.w / 70} ${view.w / 110}`}
+                        />
+                      ) : null}
+                      {measurePts.map((p, i) => (
+                        <g key={i}>
+                          <circle
+                            cx={p.e} cy={-p.n}
+                            r={(view.w / 90) * (prefs.cursorSize === "S" ? 0.7 : prefs.cursorSize === "L" ? 1.6 : 1)}
+                            fill={p.snapped ? "#16a34a" : "#F5C400"}
+                            stroke="#ffffff" strokeWidth={view.w / 400}
+                          />
+                          <text
+                            x={p.e + view.w / 60} y={-p.n - view.w / 60}
+                            fontSize={view.w / 34} fontWeight={800} fill="#7C6200"
+                          >
+                            {i + 1}
+                          </text>
+                        </g>
+                      ))}
+                    </g>
+                  )}
+                  {pinnedMeasurements.map((pinned) => (
+                    <g key={pinned.id}>
+                      {pinned.mode === "polygon" && pinned.points.length >= 3 ? (
+                        <polygon
+                          points={pinned.points.map((pt) => `${pt.e},${-pt.n}`).join(" ")}
+                          fill="#b4530922" stroke="#b45309" strokeWidth={view.w / 180}
+                          strokeLinejoin="round"
+                        />
+                      ) : pinned.points.length >= 2 ? (
+                        <polyline
+                          points={pinned.points.map((pt) => `${pt.e},${-pt.n}`).join(" ")}
+                          fill="none" stroke="#b45309" strokeWidth={view.w / 180}
+                          strokeLinejoin="round"
+                        />
+                      ) : null}
+                      {pinned.points.map((pt, i) => (
+                        <circle key={i} cx={pt.e} cy={-pt.n} r={view.w / 95}
+                          fill="#b45309" stroke="#ffffff" strokeWidth={view.w / 420} />
+                      ))}
+                      {pinned.points[0] && (
+                        <text
+                          x={pinned.points[0].e + view.w / 55}
+                          y={-pinned.points[0].n - view.w / 55}
+                          fontSize={view.w / 34} fontWeight={800} fill="#92400e"
+                          stroke="#ffffff" strokeWidth={view.w / 500} paintOrder="stroke"
+                        >
+                          {pinned.label}
+                        </text>
+                      )}
+                    </g>
+                  ))}
+                  {picking && (
+                    <g>
+                      <circle cx={picking.e} cy={-picking.n} r={view.w / 55}
+                        fill="none" stroke={picking.snapped ? "#16a34a" : "#b45309"}
+                        strokeWidth={view.w / 260} />
+                      <line x1={picking.e - view.w / 30} y1={-picking.n}
+                        x2={picking.e + view.w / 30} y2={-picking.n}
+                        stroke={picking.snapped ? "#16a34a" : "#b45309"} strokeWidth={view.w / 320} />
+                      <line x1={picking.e} y1={-picking.n - view.w / 30}
+                        x2={picking.e} y2={-picking.n + view.w / 30}
+                        stroke={picking.snapped ? "#16a34a" : "#b45309"} strokeWidth={view.w / 320} />
+                      {picking.snapKind && (
+                        <text x={picking.e + view.w / 42} y={-picking.n - view.w / 42}
+                          fontSize={view.w / 30} fontWeight={800} fill="#16a34a"
+                          stroke="#ffffff" strokeWidth={view.w / 500} paintOrder="stroke">
+                          {picking.snapKind}
+                        </text>
+                      )}
+                    </g>
+                  )}
+                  {highlightText && (
+                    <g>
+                      <circle cx={highlightText.e} cy={-highlightText.n} r={view.w / 22}
+                        fill="#dc262622" stroke="#dc2626" strokeWidth={view.w / 220} />
+                      <text x={highlightText.e + view.w / 40} y={-highlightText.n - view.w / 40}
+                        fontSize={view.w / 30} fontWeight={800} fill="#dc2626">
+                        {highlightText.text}
+                      </text>
+                    </g>
+                  )}
+                  {pins.map((pin) => (
+                    <g key={pin.id}>
+                      <circle cx={pin.e} cy={-pin.n} r={view.w / 70}
+                        fill="#dc2626" stroke="#ffffff" strokeWidth={view.w / 350} />
+                      <text x={pin.e + view.w / 55} y={-pin.n + view.w / 110}
+                        fontSize={view.w / 34} fontWeight={700} fill="#10231A"
+                        stroke="#ffffff" strokeWidth={view.w / 500} paintOrder="stroke">
+                        {pin.text}
+                      </text>
+                    </g>
+                  ))}
+                  {pendingPin && (
+                    <circle cx={pendingPin.e} cy={-pendingPin.n} r={view.w / 60}
+                      fill="none" stroke="#dc2626" strokeWidth={view.w / 240}
+                      strokeDasharray={`${view.w / 90} ${view.w / 140}`} />
+                  )}
+                </svg>
+                <div className="pointer-events-none absolute end-2 top-2 flex flex-col items-center rounded-full bg-[var(--navy)]/90 px-2 py-1 text-[var(--on-navy)]">
+                  <ArrowUp size={16} aria-hidden />
+                  <span className="text-xs font-bold">N</span>
+                </div>
+                {prefs.magnifier && (picking || measurePts.length > 0) && (() => {
+                  const lastPt = picking ?? measurePts[measurePts.length - 1];
+                  if (!lastPt) return null;
+                  const mw = view.w / prefs.magnifierZoom;
+                  return (
+                    <div className="pointer-events-none absolute bottom-2 start-2 h-28 w-28 overflow-hidden rounded-2xl shadow-lg ring-2 ring-[var(--accent)]">
+                      <DxfCanvas
+                        entities={shownEntities}
+                        bboxes={bboxes}
+                        view={{ cx: lastPt.e, cy: lastPt.n, w: mw }}
+                        aspect={1}
+                        hidden={hidden}
+                        layerColor={layerColor}
+                        layerLinetype={layerLinetype}
+                        prefs={prefs}
+                        strokeBoost={strokeBoost}
+                        ariaLabel={t("العدسة المكبرة")}
+                        className="absolute inset-0 h-full w-full"
+                      />
+                      <svg
+                        viewBox={`${lastPt.e - mw / 2} ${-lastPt.n - mw / 2} ${mw} ${mw}`}
+                        className="absolute inset-0 h-full w-full"
+                        aria-hidden
+                      >
+                        <circle cx={lastPt.e} cy={-lastPt.n} r={mw / 40} fill="none" stroke="#0B5D3B" strokeWidth={mw / 160} />
+                        <line x1={lastPt.e - mw / 14} y1={-lastPt.n} x2={lastPt.e + mw / 14} y2={-lastPt.n} stroke="#0B5D3B" strokeWidth={mw / 220} />
+                        <line x1={lastPt.e} y1={-lastPt.n - mw / 14} x2={lastPt.e} y2={-lastPt.n + mw / 14} stroke="#0B5D3B" strokeWidth={mw / 220} />
+                      </svg>
+                      <span className="num absolute bottom-1 end-1.5 rounded bg-[var(--navy)]/90 px-1.5 text-[11px] font-bold text-[var(--accent)]">
+                        ×{prefs.magnifierZoom}
+                      </span>
+                      {picking && (
+                        <span className="num absolute inset-x-1 top-1 truncate rounded bg-[var(--navy)]/90 px-1.5 py-0.5 text-center text-[10px] font-bold text-white">
+                          {picking.snapKind ? `${picking.snapKind} · ` : ""}
+                          E={fmt(picking.e, dec)} N={fmt(picking.n, dec)}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+              {measureMode !== "none" && (
+                <div className="px-1 pt-2" role="status">
+                  {measureDistance ? (
+                    <div>
+                      <ResultRow label={`${t("المسافة المقاسة")} (${prefs.lengthUnit})`} value={fmt(convertLength(measureDistance.distance, prefs.lengthUnit), dec)} strong />
+                      <ResultRow label={t("الاتجاه — Gisement")} value={formatDMS(measureDistance.bearingDeg)} strong />
+                      <ResultRow label={`ΔE / ΔN (${prefs.lengthUnit})`} value={`${fmt(convertLength(measureDistance.dE, prefs.lengthUnit), dec)} / ${fmt(convertLength(measureDistance.dN, prefs.lengthUnit), dec)}`} />
+                    </div>
+                  ) : measurePolygon ? (
+                    <div>
+                      <ResultRow label={`${t("المساحة المقاسة")} (${t(AREA_UNIT_LABEL[prefs.areaUnit])})`} value={fmt(convertArea(measurePolygon.area, prefs.areaUnit), prefs.areaUnit === "ha" ? 4 : 2)} strong />
+                      <ResultRow label={t("المساحة (هكتار)")} value={fmt(measurePolygon.area / 10000, 4)} />
+                      <ResultRow label={`${t("المحيط")} (${prefs.lengthUnit})`} value={fmt(convertLength(measurePolygon.perimeter, prefs.lengthUnit), dec)} />
+                    </div>
+                  ) : measureAngle ? (
+                    <div>
+                      <ResultRow label={t("الزاوية المقاسة")} value={formatDMS(measureAngle.deg)} strong />
+                      <ResultRow label={`${t("طولا الضلعين")} (${prefs.lengthUnit})`}
+                        value={`${fmt(convertLength(measureAngle.arm1, prefs.lengthUnit), dec)} / ${fmt(convertLength(measureAngle.arm2, prefs.lengthUnit), dec)}`} />
+                    </div>
+                  ) : measureCoord ? (
+                    <div>
+                      <ResultRow label="E" value={fmt(measureCoord.e, dec)} strong />
+                      <ResultRow label="N" value={fmt(measureCoord.n, dec)} strong />
+                      {measureCoord.snapKind && (
+                        <ResultRow label={t("الالتقاط:")} value={measureCoord.snapKind} />
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-[var(--dim)]">
+                      {measureMode === "distance"
+                        ? t("انقر نقطتين على المخطط لقياس المسافة والاتجاه بينهما. النقاط الخضراء ملتقطة على عناصر الرسم.")
+                        : measureMode === "angle"
+                          ? t("انقر ثلاث نقاط: طرف الضلع الأول، ثم رأس الزاوية، ثم طرف الضلع الثاني.")
+                          : measureMode === "coord"
+                            ? t("انقر أي نقطة على المخطط لقراءة إحداثياتها E وN مع الالتقاط على عناصر الرسم.")
+                            : measureMode === "note"
+                              ? t("انقر موضعاً على المخطط ثم اكتب ملاحظتك، وستثبت كدبوس على المخطط.")
+                              : t("انقر رؤوس المضلع بالترتيب لقياس مساحته ومحيطه. النقاط الخضراء ملتقطة على عناصر الرسم.")}
+                    </p>
+                  )}
+                  {hasMeasureResult && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={saveMeasure.isPending || measureSaved}
+                        onClick={() => saveMeasure.mutate()}
+                        className="flex h-11 items-center gap-1 rounded-full bg-[var(--navy-2)] px-4 font-bold text-[var(--on-navy)] active:scale-95 disabled:opacity-60"
+                      >
+                        {measureSaved ? <Check size={18} aria-hidden /> : <Save size={18} aria-hidden />}
+                        {measureSaved ? t("حُفظ في التقارير") : t("حفظ القياس في تقرير")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={pinMeasurement}
+                        aria-label={t3(L("تثبيت القياس على المخطط", "Épingler la mesure sur le plan", "Pin measurement on drawing"))}
+                        className="flex h-11 items-center gap-1 rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] active:scale-95"
+                      >
+                        <MapPin size={18} aria-hidden />
+                        {t3(L("تثبيت القياس على المخطط", "Épingler la mesure", "Pin measurement"))}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {measureMode !== "none" && readoutPoint && (
+                <div className="mx-1 mt-3 rounded-2xl bg-[var(--surface-alt)] p-3 ring-1 ring-[var(--border)]" role="status">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="flex-1 font-bold">
+                      {t3(L("قراءة الإحداثيات", "Lecture des coordonnées", "Coordinate readout"))}
+                      {readoutPoint.snapKind && (
+                        <span className="num ms-2 rounded-full bg-[var(--success)]/15 px-2 py-0.5 text-xs font-bold text-[var(--success)]">
+                          {readoutPoint.snapKind}
+                        </span>
+                      )}
+                    </h3>
+                    <label className="flex items-center gap-1.5 text-sm font-bold">
+                      UTM
+                      <input type="number" min={1} max={60} dir="ltr" value={utmZone}
+                        aria-label={t3(L("منطقة UTM للقراءة", "Zone UTM de lecture", "Readout UTM zone"))}
+                        onChange={(e) => setUtmZone(Math.min(60, Math.max(1, Math.round(Number(e.target.value) || 31))))}
+                        className="num h-11 w-20 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2 text-left" />
+                      N
+                    </label>
+                  </div>
+                  <p className="num mt-1 font-bold">
+                    E={fmt(readoutPoint.e, dec)} · N={fmt(readoutPoint.n, dec)}
+                  </p>
+                  {readout ? (
+                    <>
+                      <p className="num font-semibold text-[var(--dim)]">
+                        Lat {readout.lat.toFixed(7)} · Lon {readout.lon.toFixed(7)}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button type="button" onClick={() => void copyReadout()}
+                          aria-label={t3(L("نسخ الإحداثيات UTM وLat/Lon", "Copier UTM et Lat/Lon", "Copy UTM and Lat/Lon coordinates"))}
+                          className="flex h-11 items-center gap-1.5 rounded-full bg-[var(--navy-2)] px-4 font-bold text-[var(--on-navy)] active:scale-95">
+                          <Copy size={17} aria-hidden />
+                          {coordCopied
+                            ? t3(L("تم النسخ", "Copié", "Copied"))
+                            : t3(L("نسخ UTM + Lat/Lon", "Copier UTM + Lat/Lon", "Copy UTM + Lat/Lon"))}
+                        </button>
+                        <a href={readout.mapsUrl} target="_blank" rel="noreferrer"
+                          aria-label={t3(L("فتح النقطة في خرائط Google", "Ouvrir le point dans Google Maps", "Open point in Google Maps"))}
+                          className="flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] active:scale-95">
+                          <Share2 size={17} aria-hidden />
+                          Google Maps
+                        </a>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="mt-1 text-sm font-semibold text-[var(--danger)]">
+                      {t3(L(
+                        "هذه الإحداثيات ليست UTM معقولة لهذه المنطقة، فلا أعرض Lat/Lon وهمياً. تحقق من منطقة UTM أو نظام المخطط.",
+                        "Coordonnées UTM invraisemblables pour cette zone; pas de Lat/Lon fictif. Vérifiez la zone UTM ou le système du plan.",
+                        "These coordinates are not plausible UTM for this zone, so no fake Lat/Lon is shown. Check the UTM zone or drawing system.",
+                      ))}
+                    </p>
+                  )}
+                </div>
+              )}
+              {measurePts.some((p) => p.snapKind) && (
+                <p className="px-1 pt-1 text-xs font-semibold text-[var(--success)]">
+                  {t("الالتقاط:")}{" "}
+                  <span className="num">{measurePts.map((p) => p.snapKind ?? "—").join(" · ")}</span>
+                </p>
+              )}
+              {pendingPin && (
+                <div className="px-1 pt-3">
+                  <p className="num text-sm font-semibold text-[var(--dim)]">
+                    E={fmt(pendingPin.e, dec)} · N={fmt(pendingPin.n, dec)}
+                  </p>
+                  <div className="mt-1 flex gap-2">
+                    <input
+                      aria-label={t("نص الملاحظة")}
+                      value={noteText}
+                      maxLength={200}
+                      onChange={(e) => setNoteText(e.target.value)}
+                      placeholder={t("اكتب الملاحظة… مثال: حدّ يحتاج تحقق")}
+                      className={inputClass}
+                    />
+                    <button
+                      type="button"
+                      disabled={!noteText.trim()}
+                      onClick={() => {
+                        setPins((prev) => [...prev, {
+                          id: `${Date.now()}-${prev.length}`,
+                          e: pendingPin.e, n: pendingPin.n,
+                          text: noteText.trim(), at: new Date().toISOString(),
+                        }]);
+                        setPendingPin(null);
+                        setNoteText("");
+                      }}
+                      className="flex h-11 shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] active:scale-95 disabled:opacity-50"
+                    >
+                      <MapPin size={18} aria-hidden /> {t("تثبيت")}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("إلغاء الملاحظة")}
+                      onClick={() => { setPendingPin(null); setNoteText(""); }}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95"
+                    >
+                      <XIcon size={19} aria-hidden />
+                    </button>
+                  </div>
+                </div>
+              )}
+              {pinnedMeasurements.length > 0 && (
+                <div className="px-1 pt-3">
+                  <h3 className="font-bold">
+                    {t3(L("قياسات مثبتة على المخطط", "Mesures épinglées sur le plan", "Pinned measurements"))}
+                    {" "}(<span className="num">{pinnedMeasurements.length}</span>)
+                  </h3>
+                  <ul className="mt-1 divide-y divide-[var(--border)]">
+                    {pinnedMeasurements.map((pinned) => (
+                      <li key={pinned.id} className="flex items-center gap-2 py-1.5">
+                        <Ruler size={17} aria-hidden className="shrink-0 text-[#b45309]" />
+                        <span className="min-w-0 flex-1">
+                          <span className="num block truncate font-semibold">{pinned.label}</span>
+                          <span className="num block text-xs text-[var(--dim)]">
+                            {pinned.mode} · {pinned.points.length} pts
+                            {pinned.points[0] ? ` · E=${fmt(pinned.points[0].e, dec)} N=${fmt(pinned.points[0].n, dec)}` : ""}
+                          </span>
+                        </span>
+                        <button type="button"
+                          aria-label={t3(L(`حذف قياس مثبت ${pinned.label}`, `Supprimer la mesure ${pinned.label}`, `Delete pinned measurement ${pinned.label}`))}
+                          onClick={() => setPinnedMeasurements((prev) => prev.filter((x) => x.id !== pinned.id))}
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--danger)] ring-1 ring-[var(--danger)]/40 active:scale-95">
+                          <Trash2 size={18} aria-hidden />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1 text-xs text-[var(--dim)]">
+                    {t3(L(
+                      "تُحفظ مع هذا الملف على الجهاز، وفي سجل المكتبة إن كان الملف محفوظاً فيها.",
+                      "Enregistrées avec ce fichier sur l'appareil, et dans la bibliothèque si le fichier y est.",
+                      "Saved with this file on-device, and on the library record when the file is saved there.",
+                    ))}
+                  </p>
+                </div>
+              )}
+              {pins.length > 0 && (
+                <div className="px-1 pt-3">
+                  <h3 className="font-bold">
+                    {t("ملاحظات على المخطط")} (<span className="num">{pins.length}</span>)
+                  </h3>
+                  <ul className="mt-1 divide-y divide-[var(--border)]">
+                    {pins.map((pin) => (
+                      <li key={pin.id} className="flex items-center gap-2 py-1.5">
+                        <MapPin size={17} aria-hidden className="shrink-0 text-[var(--danger)]" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-semibold">{pin.text}</span>
+                          <span className="num block text-xs text-[var(--dim)]">
+                            E={fmt(pin.e, dec)} · N={fmt(pin.n, dec)}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`${t("حذف الملاحظة")} ${pin.text}`}
+                          onClick={() => setPins((prev) => prev.filter((x) => x.id !== pin.id))}
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--danger)] ring-1 ring-[var(--danger)]/40 active:scale-95"
+                        >
+                          <Trash2 size={18} aria-hidden />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <button
+                    type="button"
+                    disabled={saveNotesToLibrary.isPending}
+                    onClick={() => saveNotesToLibrary.mutate()}
+                    className="mt-2 flex h-11 items-center gap-1 rounded-full px-4 font-bold ring-1 ring-[var(--border)] active:scale-95 disabled:opacity-60"
+                  >
+                    <Save size={18} aria-hidden /> {t("حفظ الملاحظات في المكتبة مع الملف")}
+                  </button>
+                  {notesMsg && (
+                    <p role="status" className="mt-1 text-sm font-bold text-[var(--success)]">{notesMsg}</p>
+                  )}
+                </div>
+              )}
+              <p data-hint className="px-1 pt-2 text-xs text-[var(--dim)]">
+                {measureMode !== "none"
+                  ? t3(L(
+                    "اضغط واسحب: العدسة المكبرة تتبع نقطة الالتقاط، وارفع إصبعك للتثبيت",
+                    "Appuyez et glissez : la loupe suit le point d'accrochage, relâchez pour placer",
+                    "Press and drag: the loupe follows the snap point, release to place",
+                  ))
+                  : t("اسحب للتحريك، وقرّب إصبعين أو عجلة الفأرة للتكبير")} • {t("الشمال")} ↑
+              </p>
+            </Card>
+
+            <Card>
+              <div className="flex flex-wrap gap-2 text-sm font-semibold">
+                <span className="rounded-full bg-[var(--surface-alt)] px-3 py-1.5 ring-1 ring-[var(--border)]">
+                  <span className="num">
+                    {drawing.truncated > 0
+                      ? `${drawing.entities.length} / ${drawing.totalEntities}`
+                      : drawing.entities.length}
+                  </span>{" "}
+                  {t("عنصر رسم")}
+                </span>
+                <span className="rounded-full bg-[var(--surface-alt)] px-3 py-1.5 ring-1 ring-[var(--border)]">
+                  <span className="num">{drawing.layers.length}</span> {t("طبقة")}
+                </span>
+                <span className="rounded-full bg-[var(--surface-alt)] px-3 py-1.5 ring-1 ring-[var(--border)]">
+                  {t("الوحدة")}: {unitsLabel ? t(unitsLabel) : drawing.units !== null ? `$INSUNITS=${drawing.units}` : t("غير مذكورة في الملف")}
+                </span>
+              </div>
+              <h3 className="mb-1 mt-3 font-bold">{t("عناصر الملف حسب النوع")}</h3>
+              <div className="flex flex-wrap gap-1.5 text-xs font-semibold">
+                {Object.entries(drawing.typeCounts)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([type, count]) => (
+                    <span key={type} className="num rounded-full bg-[var(--surface-alt)] px-2.5 py-1 ring-1 ring-[var(--border)]">
+                      {type} × {count}
+                    </span>
+                  ))}
+              </div>
+              {drawing.bounds && (
+                <div className="mt-2">
+                  <h3 className="mb-1 font-bold">{t("حدود المخطط")}</h3>
+                  <ResultRow label="E min / max" value={`${fmt(drawing.bounds.minE, dec)} … ${fmt(drawing.bounds.maxE, dec)}`} />
+                  <ResultRow label="N min / max" value={`${fmt(drawing.bounds.minN, dec)} … ${fmt(drawing.bounds.maxN, dec)}`} />
+                </div>
+              )}
+              {drawing.unsupported > 0 && (
+                <p className="mt-2 flex items-start gap-1 text-sm text-[var(--dim)]">
+                  <AlertTriangle size={15} aria-hidden className="mt-1 shrink-0" />
+                  <span>
+                    <span className="num">{drawing.unsupported}</span> {t("عناصر غير مدعومة تم تجاهلها")}:{" "}
+                    <span className="num">
+                      {Object.entries(drawing.unsupportedTypes).map(([type, count]) => `${type} ×${count}`).join("، ")}
+                    </span>
+                  </span>
+                </p>
+              )}
+              {drawing.truncated > 0 && (
+                <p className="mt-2 flex items-start gap-1 text-sm font-semibold text-[var(--danger)]">
+                  <AlertTriangle size={15} aria-hidden className="mt-1 shrink-0" />
+                  <span>
+                    {tk(
+                      "الملف كبير: عُرضت أول {shown} عنصر من {total} لحماية الأداء، لكن النقاط وملخص الطبقات مستخرجة من الملف كله.",
+                      { shown: drawing.entities.length, total: drawing.totalEntities },
+                    )}
+                  </span>
+                </p>
+              )}
+              {drawing.pointsTruncated > 0 && (
+                <p className="mt-2 flex items-start gap-1 text-sm font-semibold text-[var(--danger)]">
+                  <AlertTriangle size={15} aria-hidden className="mt-1 shrink-0" />
+                  <span>
+                    {tk(
+                      "جُمعت أول {cap} نقطة فقط؛ بقي {rest} نقطة لم تُجمع.",
+                      { cap: drawing.collectedPoints.length, rest: drawing.pointsTruncated },
+                    )}
+                  </span>
+                </p>
+              )}
+            </Card>
+
+            <Card>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-lg font-bold">
+                  <Layers size={22} aria-hidden /> {t("الطبقات")}
+                </h2>
+                {hidden.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setHidden(new Set())}
+                    className="rounded-full px-4 py-2.5 font-bold ring-1 ring-[var(--border)] active:scale-95"
+                  >
+                    {t("إظهار كل الطبقات")}
+                  </button>
+                )}
+              </div>
+              <div className="mb-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setHidden(new Set(drawing.layers.map((l) => l.name)))}
+                  className="flex h-11 items-center gap-1 rounded-full px-4 font-bold ring-1 ring-[var(--border)] active:scale-95"
+                >
+                  <Snowflake size={18} aria-hidden /> {t("تجميد كل الطبقات")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHidden(new Set())}
+                  className="flex h-11 items-center gap-1 rounded-full px-4 font-bold ring-1 ring-[var(--border)] active:scale-95"
+                >
+                  <Sun size={18} aria-hidden /> {t("إذابة كل الطبقات")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHidden((prev) => new Set(
+                    drawing.layers.map((l) => l.name).filter((name) => !prev.has(name)),
+                  ))}
+                  className="flex h-11 items-center gap-1 rounded-full px-4 font-bold ring-1 ring-[var(--border)] active:scale-95"
+                >
+                  <ArrowRightLeft size={18} aria-hidden /> {t("عكس الإظهار")}
+                </button>
+                <span className="flex items-center text-sm font-semibold text-[var(--dim)]">
+                  {tk("الظاهرة: {shown} من {total}", {
+                    shown: drawing.layers.length - hidden.size,
+                    total: drawing.layers.length,
+                  })}
+                </span>
+              </div>
+              <div className="relative mb-2">
+                <Search size={18} aria-hidden className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-[var(--dim)]" />
+                <input
+                  aria-label={t("بحث في الطبقات والنصوص")}
+                  value={layerQuery}
+                  onChange={(e) => {
+                    setLayerQuery(e.target.value);
+                    if (!e.target.value.trim()) setHighlightText(null);
+                  }}
+                  placeholder={t("ابحث عن طبقة أو نص في المخطط…")}
+                  className={`${inputClass} ps-10`}
+                />
+              </div>
+              {textMatches.length > 0 && (
+                <div className="mb-2">
+                  <h3 className="mb-1 text-sm font-bold text-[var(--dim)]">{t("نصوص مطابقة — انقر للانتقال إليها")}</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {textMatches.map((m, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => {
+                          setHighlightText({ e: m.e, n: m.n, text: m.text });
+                          setView((v) => ({ cx: m.e, cy: m.n, w: Math.min(v.w, fitView(drawing).w / 3) }));
+                        }}
+                        className="num rounded-full bg-[var(--accent)]/15 px-3 py-2 text-sm font-bold text-[var(--accent-ink)] ring-1 ring-[var(--accent)]/40 active:scale-95"
+                      >
+                        {m.text}
+                      </button>
+                    ))}
+                  </div>
+                  {pinnedMeasurements.map((pinned) => (
+                    <g key={pinned.id}>
+                      {pinned.mode === "polygon" && pinned.points.length >= 3 ? (
+                        <polygon
+                          points={pinned.points.map((pt) => `${pt.e},${-pt.n}`).join(" ")}
+                          fill="#b4530922" stroke="#b45309" strokeWidth={view.w / 180}
+                          strokeLinejoin="round"
+                        />
+                      ) : pinned.points.length >= 2 ? (
+                        <polyline
+                          points={pinned.points.map((pt) => `${pt.e},${-pt.n}`).join(" ")}
+                          fill="none" stroke="#b45309" strokeWidth={view.w / 180}
+                          strokeLinejoin="round"
+                        />
+                      ) : null}
+                      {pinned.points.map((pt, i) => (
+                        <circle key={i} cx={pt.e} cy={-pt.n} r={view.w / 95}
+                          fill="#b45309" stroke="#ffffff" strokeWidth={view.w / 420} />
+                      ))}
+                      {pinned.points[0] && (
+                        <text
+                          x={pinned.points[0].e + view.w / 55}
+                          y={-pinned.points[0].n - view.w / 55}
+                          fontSize={view.w / 34} fontWeight={800} fill="#92400e"
+                          stroke="#ffffff" strokeWidth={view.w / 500} paintOrder="stroke"
+                        >
+                          {pinned.label}
+                        </text>
+                      )}
+                    </g>
+                  ))}
+                  {picking && (
+                    <g>
+                      <circle cx={picking.e} cy={-picking.n} r={view.w / 55}
+                        fill="none" stroke={picking.snapped ? "#16a34a" : "#b45309"}
+                        strokeWidth={view.w / 260} />
+                      <line x1={picking.e - view.w / 30} y1={-picking.n}
+                        x2={picking.e + view.w / 30} y2={-picking.n}
+                        stroke={picking.snapped ? "#16a34a" : "#b45309"} strokeWidth={view.w / 320} />
+                      <line x1={picking.e} y1={-picking.n - view.w / 30}
+                        x2={picking.e} y2={-picking.n + view.w / 30}
+                        stroke={picking.snapped ? "#16a34a" : "#b45309"} strokeWidth={view.w / 320} />
+                      {picking.snapKind && (
+                        <text x={picking.e + view.w / 42} y={-picking.n - view.w / 42}
+                          fontSize={view.w / 30} fontWeight={800} fill="#16a34a"
+                          stroke="#ffffff" strokeWidth={view.w / 500} paintOrder="stroke">
+                          {picking.snapKind}
+                        </text>
+                      )}
+                    </g>
+                  )}
+                  {highlightText && (
+                    <button
+                      type="button"
+                      onClick={() => setHighlightText(null)}
+                      className="mt-2 flex h-11 items-center gap-1 rounded-full px-4 font-bold text-[var(--danger)] ring-1 ring-[var(--danger)]/40 active:scale-95"
+                    >
+                      <XIcon size={17} aria-hidden /> {t("إزالة تمييز النص")}
+                      <span className="num">{highlightText.text}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              <ul className="divide-y divide-[var(--border)]">
+                {visibleLayers.map((layer) => {
+                  const isHidden = hidden.has(layer.name);
+                  return (
+                    <li key={layer.name} className="flex items-center gap-2 py-1">
+                      <span
+                        className="h-4 w-4 shrink-0 rounded"
+                        style={{ background: layerColor.get(layer.name) }}
+                        aria-hidden
+                      />
+                      <span className={`num min-w-0 flex-1 truncate font-semibold ${isHidden ? "text-[var(--dim)] line-through" : ""}`}>
+                        {layer.name}
+                      </span>
+                      <span className="num text-sm text-[var(--dim)]">
+                        {layer.totalCount > layer.count
+                          ? `${layer.count} / ${layer.totalCount}`
+                          : layer.count}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`${t("عزل الطبقة")} ${layer.name}`}
+                        onClick={() => setHidden(new Set(
+                          drawing.layers.map((l) => l.name).filter((name) => name !== layer.name),
+                        ))}
+                        className="flex h-11 items-center gap-1 rounded-full px-3 font-bold ring-1 ring-[var(--border)] active:scale-95"
+                      >
+                        <Focus size={17} aria-hidden /> {t("عزل")}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`${t("إظهار أو إخفاء الطبقة")} ${layer.name}`}
+                        aria-pressed={!isHidden}
+                        onClick={() => setHidden((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(layer.name)) next.delete(layer.name);
+                          else next.add(layer.name);
+                          return next;
+                        })}
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95"
+                      >
+                        {isHidden ? <EyeOff size={20} aria-hidden /> : <Eye size={20} aria-hidden />}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {visibleLayers.length === 0 && (
+                <p className="py-2 text-sm text-[var(--dim)]">{t("لا طبقة تطابق البحث.")}</p>
+              )}
+            </Card>
+
+            <Card>
+              <h2 className="text-lg font-bold">
+                {t("النقاط المستخرجة")} (<span className="num">{points.length}</span>)
+              </h2>
+              <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-3">
+                <input
+                  type="checkbox"
+                  checked={includeVertices}
+                  onChange={(e) => setIncludeVertices(e.target.checked)}
+                  aria-label={t("تضمين رؤوس المضلعات والخطوط")}
+                  className="h-6 w-6 shrink-0 accent-[#F5C400]"
+                />
+                <span className="font-semibold">{t("تضمين رؤوس المضلعات والخطوط")}</span>
+              </label>
+              {points.length === 0 ? (
+                <p className="mt-2 text-sm text-[var(--dim)]">
+                  {t("لا نقاط في هذا الملف. فعّل تضمين رؤوس المضلعات لاستخراج رؤوسها.")}
+                </p>
+              ) : (
+                <>
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full text-xs sm:text-sm">
+                      <thead>
+                        <tr className="border-b border-[var(--border)] text-start text-[var(--dim)]">
+                          <th className="py-1.5 pe-2 text-start font-semibold">{t("الاسم")}</th>
+                          {(prefs.coordOrder === "EN" ? ["E", "N"] : ["N", "E"]).map((axis) => (
+                            <th key={axis} className="num py-1.5 pe-2 text-start font-semibold">{axis}</th>
+                          ))}
+                          <th className="num py-1.5 pe-2 text-start font-semibold">Z</th>
+                          <th className="hidden py-1.5 text-start font-semibold sm:table-cell">{t("المصدر")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {points.slice(0, 200).map((p) => (
+                          <tr key={p.name} className="border-b border-[var(--border)]/60 last:border-0">
+                            <td className="num py-1.5 pe-2 font-bold">{p.name}</td>
+                            {(prefs.coordOrder === "EN" ? [p.e, p.n] : [p.n, p.e]).map((v, vi) => (
+                              <td key={vi} className="num py-1.5 pe-2">{fmt(v, dec)}</td>
+                            ))}
+                            <td className="num py-1.5 pe-2">{p.z !== null ? fmt(p.z, dec) : "—"}</td>
+                            <td className="hidden py-1.5 text-[var(--dim)] sm:table-cell">
+                              {p.source === "point" ? t("نقطة DXF") : t("رأس مضلع")}
+                              <span className="num"> • {p.layer}</span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {points.length > 200 && (
+                    <p className="mt-1 text-xs text-[var(--dim)]">
+                      {t("تظهر أول 200 نقطة فقط في الجدول — الاستيراد والتصدير يشملان الكل.")}
+                    </p>
+                  )}
+                  <div className="mt-3">
+                    <GhostButton onClick={exportCsv}>
+                      <Download size={18} aria-hidden /> {t("تصدير النقاط CSV")}
+                    </GhostButton>
+                  </div>
+
+                  <h3 className="mb-2 mt-5 font-bold">{t("استيراد إلى مشروع")}</h3>
+                  <div className="space-y-3">
+                    <Field label={t("مشروع موجود")}>
+                      <select
+                        aria-label={t("مشروع موجود")}
+                        value={projectId}
+                        onChange={(e) => setProjectId(e.target.value)}
+                        className={inputClass}
+                      >
+                        <option value="">{t("مشروع جديد")}</option>
+                        {projects.map((p) => (
+                          <option key={p.id} value={p.id}>{p.name}</option>
+                        ))}
+                      </select>
+                    </Field>
+                    {!projectId && (
+                      <Field label={t("أو مشروع جديد باسم")}>
+                        <input
+                          {...FIELDS.importPoints.newProjectName}
+                          aria-label={t("اسم المشروع الجديد")}
+                          value={newName}
+                          onChange={(e) => setNewName(e.target.value)}
+                          className={inputClass}
+                        />
+                      </Field>
+                    )}
+                    <ErrorText>{importError}</ErrorText>
+                    <PrimaryButton onClick={submitImport} disabled={importMutation.isPending}>
+                      {t("استيراد النقاط")} (<span className="num">{Math.min(points.length, 5000)}</span>)
+                    </PrimaryButton>
+                    {imported && (
+                      <p role="status" className="flex flex-wrap items-center justify-center gap-2 text-sm font-semibold text-[var(--success)]">
+                        <Check size={18} aria-hidden />
+                        {t("تم استيراد")} <span className="num">{imported.count}</span> {t("نقطة")}
+                        <button
+                          type="button"
+                          onClick={() => onOpenProject(imported.projectId)}
+                          className="min-h-0 font-bold underline"
+                        >
+                          {t("فتح المشروع")}
+                        </button>
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
+            </Card>
+
+            {exportCard}
+
+            <GhostButton onClick={() => { setDrawing(null); setFileName(""); setError(""); setConverted(null); setSavedToLibrary(false); }}>
+              {t("فتح ملف آخر")}
+            </GhostButton>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

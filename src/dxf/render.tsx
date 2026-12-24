@@ -1,0 +1,297 @@
+// DXF preview rendering on Canvas 2D (was one SVG node per entity).
+//
+// Why canvas: a converted Covadis DWG renders up to 30,000 entities,
+// each polyline carrying hundreds of points. As SVG that is 30k DOM
+// nodes with multi-megabyte `points` attributes — and the magnifier
+// rendered them a second time. On iPhone WebKit that layer can simply
+// never paint: the preview frame appears, the drawing is blank, and
+// nothing errors. Canvas draws the same entities into one element,
+// culls off-viewport geometry, decimates points closer than a pixel,
+// uses pixel-based stroke widths (never sub-pixel at UTM scale), and
+// can count its own painted pixels so the screen can auto-diagnose a
+// blank frame (fit-all + show-all-layers + thicker strokes) instead
+// of showing silence.
+import { useEffect, useRef } from "react";
+import {
+  dashForLinetype, type DxfEntity, type EntityBbox,
+} from "../dxf";
+import type { Prefs } from "../lib";
+
+export const ACI_COLORS: Record<number, string> = {
+  1: "#dc2626", 2: "#ca8a04", 3: "#16a34a", 4: "#0891b2", 5: "#2563eb",
+  6: "#c026d3", 7: "#334155", 8: "#64748b", 9: "#94a3b8",
+};
+
+export interface DxfView { cx: number; cy: number; w: number }
+
+export interface DrawStats {
+  /** Entities actually drawn (visible layer + intersecting viewport). */
+  drawn: number;
+  /** Entities skipped: hidden layer or outside the viewport. */
+  culled: number;
+  /** Sampled non-background pixels after drawing (0 = blank frame). */
+  paintedPixels: number;
+}
+
+export interface DxfCanvasProps {
+  entities: DxfEntity[];
+  bboxes: EntityBbox[];
+  view: DxfView;
+  /** width / height of the canvas box (4/3 preview, 1 magnifier). */
+  aspect: number;
+  hidden: Set<string>;
+  layerColor: Map<string, string>;
+  layerLinetype: Map<string, string | null>;
+  prefs: Prefs;
+  /** Stroke-width multiplier (blank-preview recovery raises it). */
+  strokeBoost?: number;
+  ariaLabel: string;
+  className?: string;
+  onDrawn?: (stats: DrawStats) => void;
+}
+
+const BG = "#fdfefe";
+
+/**
+ * CAD plans are drawn for a black background: white, yellow, cyan and
+ * other light true colours are common and near-invisible on the light
+ * preview — a silent blank drawing. Darken anything too light while
+ * preserving its hue (yellow stays yellow, just readable).
+ */
+export function visibleColor(color: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(color);
+  if (!m) return color;
+  const v = Number.parseInt(m[1] ?? "0", 16);
+  const r = (v >> 16) & 0xff;
+  const g = (v >> 8) & 0xff;
+  const b = v & 0xff;
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (luminance <= 0.55) return color;
+  const factor = 0.42 / luminance;
+  const channel = (c: number) =>
+    Math.round(Math.min(255, c * factor)).toString(16).padStart(2, "0");
+  return `#${channel(r)}${channel(g)}${channel(b)}`;
+}
+
+function entityColor(
+  entity: DxfEntity, layerColor: Map<string, string>,
+): string {
+  return visibleColor(
+    entity.trueColor
+    || (entity.color !== null && entity.color !== 256 && ACI_COLORS[entity.color])
+    || layerColor.get(entity.layer)
+    || "#334155",
+  );
+}
+
+export function DxfCanvas({
+  entities, bboxes, view, aspect, hidden, layerColor, layerLinetype,
+  prefs, strokeBoost = 1, ariaLabel, className, onDrawn,
+}: DxfCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const onDrawnRef = useRef(onDrawn);
+  onDrawnRef.current = onDrawn;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const draw = () => {
+      const cssW = canvas.clientWidth;
+      const cssH = canvas.clientHeight;
+      if (cssW === 0 || cssH === 0) return;
+      // Cap DPR at 2: full retina buffers of a 30k-entity drawing are
+      // memory the phone does not need to spend.
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const pxW = Math.round(cssW * dpr);
+      const pxH = Math.round(cssH * dpr);
+      if (canvas.width !== pxW || canvas.height !== pxH) {
+        canvas.width = pxW;
+        canvas.height = pxH;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.fillStyle = BG;
+      ctx.fillRect(0, 0, pxW, pxH);
+
+      const viewH = view.w / aspect;
+      const minE = view.cx - view.w / 2;
+      const maxN = view.cy + viewH / 2;
+      const scale = pxW / view.w; // device px per world unit
+      const X = (e: number) => (e - minE) * scale;
+      const Y = (n: number) => (maxN - n) * scale;
+      const rect = {
+        minE, maxE: view.cx + view.w / 2,
+        minN: view.cy - viewH / 2, maxN,
+      };
+      // Pixel-based stroke: at least ~1.4 device px whatever the
+      // coordinate scale (UTM metres or millimetres alike).
+      const strokePx = Math.max(1.4 * dpr, (pxW / 220)) * strokeBoost;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+
+      let drawn = 0;
+      let culled = 0;
+      for (let i = 0; i < entities.length; i++) {
+        const entity = entities[i];
+        const box = bboxes[i];
+        if (!entity || !box || hidden.has(entity.layer)
+          || box.maxE < rect.minE || box.minE > rect.maxE
+          || box.maxN < rect.minN || box.minN > rect.maxN) {
+          culled += 1;
+          continue;
+        }
+        const color = entityColor(entity, layerColor);
+        const linetype = entity.linetype && entity.linetype.toUpperCase() !== "BYLAYER"
+          ? entity.linetype
+          : layerLinetype.get(entity.layer) ?? null;
+        const dash = dashForLinetype(linetype, view.w / 90);
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = strokePx;
+        ctx.setLineDash(
+          dash ? dash.split(" ").map((v) => Number.parseFloat(v) * scale) : [],
+        );
+
+        if (entity.kind === "polyline" || entity.kind === "image") {
+          const pts = entity.pts;
+          if (pts.length === 0) { culled += 1; continue; }
+          ctx.beginPath();
+          let lastX = Number.NaN;
+          let lastY = Number.NaN;
+          let started = false;
+          for (const p of pts) {
+            const x = X(p.e);
+            const y = Y(p.n);
+            // Decimate: vertices closer than ~0.8 device px add cost,
+            // not shape (contours can carry thousands per entity).
+            if (started && Math.abs(x - lastX) < 0.8 && Math.abs(y - lastY) < 0.8) {
+              continue;
+            }
+            if (!started) { ctx.moveTo(x, y); started = true; }
+            else ctx.lineTo(x, y);
+            lastX = x;
+            lastY = y;
+          }
+          const closed = entity.kind === "image" || entity.closed;
+          if (closed) {
+            ctx.closePath();
+            ctx.globalAlpha = entity.kind === "polyline" && entity.filled ? 0.2 : 0.09;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+          ctx.stroke();
+          if (entity.kind === "image") {
+            const a = pts[0];
+            const c = pts[2];
+            if (a && c) {
+              ctx.beginPath();
+              ctx.moveTo(X(a.e), Y(a.n));
+              ctx.lineTo(X(c.e), Y(c.n));
+              ctx.stroke();
+            }
+            if (a) {
+              ctx.font = `700 ${Math.max(10 * dpr, pxW / 40)}px sans-serif`;
+              ctx.fillText("IMAGE", X(a.e), Y(a.n));
+            }
+          }
+        } else if (entity.kind === "point") {
+          const sizeScale = prefs.pointSize === "S" ? 0.7
+            : prefs.pointSize === "L" ? 1.5 : 1;
+          const r = Math.max(2.2 * dpr, pxW / 130) * sizeScale * strokeBoost;
+          const x = X(entity.e);
+          const y = Y(entity.n);
+          ctx.setLineDash([]);
+          if (prefs.pointSymbol === "circle") {
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (prefs.pointSymbol === "triangle") {
+            ctx.beginPath();
+            ctx.moveTo(x, y - r * 1.3);
+            ctx.lineTo(x - r * 1.2, y + r);
+            ctx.lineTo(x + r * 1.2, y + r);
+            ctx.closePath();
+            ctx.fill();
+          } else if (prefs.pointSymbol === "square") {
+            ctx.fillRect(x - r, y - r, r * 2, r * 2);
+          } else {
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.moveTo(x - r * 1.7, y);
+            ctx.lineTo(x + r * 1.7, y);
+            ctx.moveTo(x, y - r * 1.7);
+            ctx.lineTo(x, y + r * 1.7);
+            ctx.stroke();
+          }
+        } else if (entity.kind === "circle") {
+          ctx.beginPath();
+          ctx.arc(X(entity.e), Y(entity.n), Math.abs(entity.r * scale), 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (entity.kind === "arc") {
+          // Canvas angles run clockwise (Y down); plan angles CCW.
+          const start = (-entity.start * Math.PI) / 180;
+          const end = (-entity.end * Math.PI) / 180;
+          ctx.beginPath();
+          ctx.arc(X(entity.e), Y(entity.n), Math.abs(entity.r * scale), start, end, true);
+          ctx.stroke();
+        } else {
+          // text
+          const fontPx = Math.min(
+            Math.max(entity.height * scale, pxW / 55), pxW / 10,
+          );
+          ctx.setLineDash([]);
+          ctx.font = `600 ${fontPx}px sans-serif`;
+          ctx.textAlign = entity.halign === 1 ? "center"
+            : entity.halign === 2 ? "end" : "start";
+          ctx.textBaseline = "alphabetic";
+          if (entity.rotation) {
+            ctx.save();
+            ctx.translate(X(entity.e), Y(entity.n));
+            ctx.rotate((-entity.rotation * Math.PI) / 180);
+            ctx.fillText(entity.text, 0, 0);
+            ctx.restore();
+          } else {
+            ctx.fillText(entity.text, X(entity.e), Y(entity.n));
+          }
+        }
+        drawn += 1;
+      }
+      ctx.setLineDash([]);
+
+      // Count painted pixels (sampled) so a blank frame is detected
+      // by the screen, not just by the user's eyes.
+      let paintedPixels = 0;
+      try {
+        const data = ctx.getImageData(0, 0, pxW, pxH).data;
+        const step = 4 * 7; // every 7th pixel
+        for (let i = 0; i < data.length; i += step) {
+          const r = data[i] ?? 253;
+          const g = data[i + 1] ?? 254;
+          const b = data[i + 2] ?? 254;
+          if (Math.abs(r - 253) > 12 || Math.abs(g - 254) > 12 || Math.abs(b - 254) > 12) {
+            paintedPixels += 1;
+          }
+        }
+      } catch {
+        paintedPixels = drawn > 0 ? 1 : 0;
+      }
+      onDrawnRef.current?.({ drawn, culled, paintedPixels });
+    };
+    draw();
+    const observer = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => draw())
+      : null;
+    if (observer) observer.observe(canvas);
+    return () => observer?.disconnect();
+  }, [entities, bboxes, view, aspect, hidden, layerColor, layerLinetype, prefs, strokeBoost]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      role="img"
+      aria-label={ariaLabel}
+      className={className}
+      style={{ background: BG }}
+    />
+  );
+}

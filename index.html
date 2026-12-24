@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0b5d3b" />
+    <meta name="description" content="TOPOX · مسّاحي — منصة المسّاح الطبوغرافي: مشاريع، حاسبات مساحة، قراءة DXF/DWG، تقارير وكميات." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>مسّاحي — TOPOX</title>
+  </head>
+  <body>
+    <div id="root">
+      <!-- Instant boot splash: paints before the JS bundle downloads,
+           so a slow connection shows TOPOX loading instead of a blank
+           white screen. React replaces it on first render. If the
+           bundle never arrives/executes, the watchdog below swaps the
+           splash for a message + reload button after 20s. -->
+      <div data-boot-splash="" style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:#edf4ee;color:#10231a;font-family:system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif">
+        <div dir="ltr" style="font-size:34px;font-weight:800;letter-spacing:.16em;color:#0b5d3b">TOP<span style="color:#d9a800">O</span>X</div>
+        <div style="font-weight:600;color:#4d6357">مسّاحي · جارٍ تحميل مشاريعك وأدواتك…</div>
+        <div style="width:44px;height:44px;border-radius:50%;border:5px solid #cfe0d4;border-top-color:#0e7a4f;animation:topox-spin .9s linear infinite"></div>
+        <style>@keyframes topox-spin{to{transform:rotate(360deg)}}@media (prefers-color-scheme:dark){[data-boot-splash]{background:#07150e!important;color:#eaf5ec!important}}</style>
+      </div>
+    </div>
+    <script>
+      setTimeout(function () {
+        var splash = document.querySelector("[data-boot-splash]");
+        if (!splash) return; // app mounted; nothing to do
+        splash.innerHTML =
+          '<div dir="ltr" style="font-size:34px;font-weight:800;letter-spacing:.16em;color:#0b5d3b">TOP<span style="color:#d9a800">O</span>X</div>' +
+          '<p style="font-size:19px;font-weight:700;margin:6px 0 0">التحميل أخذ وقتاً أطول من المعتاد</p>' +
+          '<p style="color:#4d6357;margin:0;max-width:320px">تحقق من الاتصال ثم أعد التحميل. بياناتك محفوظة ولن تضيع.</p>' +
+          '<button type="button" onclick="location.reload()" style="min-height:50px;padding:0 30px;border:none;border-radius:999px;background:#f5c400;color:#1a2b12;font-weight:800;font-size:16px">إعادة التحميل</button>';
+      }, 20000);
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

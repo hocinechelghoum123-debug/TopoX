@@ -1,0 +1,211 @@
+/* IBM Plex Sans Arabic is self-hosted and registered in main.tsx via
+   the FontFace API (no Google Fonts CDN) so the typeface works offline. */
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 18px;
+  --text-sm: 14px;
+  --text-sm--line-height: 22px;
+  --text-base: 16px;
+  --text-base--line-height: 28px;
+  --text-lg: 18px;
+  --text-lg--line-height: 30px;
+  --text-xl: 20px;
+  --text-xl--line-height: 32px;
+  --text-2xl: 25px;
+  --text-2xl--line-height: 38px;
+  --text-3xl: 31px;
+  --text-3xl--line-height: 44px;
+}
+
+/* Total-station palette: clean white surfaces, deep instrument green
+   (--navy / --navy-2 keep their historical names), survey yellow accent.
+   Yellow is for highlights/badges/key buttons with dark text — never
+   body text on white; --accent-ink is the readable dark-yellow for text. */
+:root {
+  color-scheme: light dark;
+  --bg: #edf4ee;
+  --surface: #ffffff;
+  --surface-alt: #f3f8f3;
+  --text: #10231a;
+  --dim: #4d6357;
+  --border: #cfe0d4;
+  --navy: #0b5d3b;
+  --navy-2: #0e7a4f;
+  --accent: #f5c400;
+  --accent-ink: #7c6200;
+  --on-accent: #1a2b12;
+  --on-navy: #ffffff;
+  --success: #15803d;
+  --danger: #dc2626;
+  --danger-bg: #fef2f2;
+  --radius: 16px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-alt);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="day"]) {
+    --bg: #07150e;
+    --surface: #0e2618;
+    --surface-alt: #0a1d12;
+    --text: #eaf5ec;
+    --dim: #a7c4ae;
+    --border: #1e4030;
+    --navy: #062e1d;
+    --navy-2: #0b4a2f;
+    --accent: #ffd21f;
+    --accent-ink: #ffd21f;
+    --on-accent: #1a2b12;
+    --on-navy: #ffffff;
+    --success: #4ade80;
+    --danger: #f87171;
+    --danger-bg: #2a1414;
+  }
+}
+
+/* Explicit Night theme (settings → العرض), whatever the system says. */
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #07150e;
+  --surface: #0e2618;
+  --surface-alt: #0a1d12;
+  --text: #eaf5ec;
+  --dim: #a7c4ae;
+  --border: #1e4030;
+  --navy: #062e1d;
+  --navy-2: #0b4a2f;
+  --accent: #ffd21f;
+  --accent-ink: #ffd21f;
+  --on-accent: #1a2b12;
+  --on-navy: #ffffff;
+  --success: #4ade80;
+  --danger: #f87171;
+  --danger-bg: #2a1414;
+}
+:root[data-theme="day"] {
+  color-scheme: light;
+}
+
+/* Sun mode: maximum-contrast outdoor theme for bright field light.
+   Pure white surfaces, near-black text, heavy borders and a deep
+   green primary so controls stay legible in direct sun. */
+:root[data-theme="sun"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-alt: #f2f2f2;
+  --text: #000000;
+  --dim: #1f2937;
+  --border: #111827;
+  --navy: #003d24;
+  --navy-2: #005c36;
+  --accent: #ffd21f;
+  --accent-ink: #4a3800;
+  --on-accent: #000000;
+  --on-navy: #ffffff;
+  --success: #006b2f;
+  --danger: #b00020;
+  --danger-bg: #ffe4e6;
+}
+:root[data-theme="sun"] body {
+  font-weight: 600;
+}
+:root[data-theme="sun"] button,
+:root[data-theme="sun"] input,
+:root[data-theme="sun"] select,
+:root[data-theme="sun"] textarea {
+  border-width: 2px;
+}
+
+/* Sketch pop-up menu above the bottom bar: rises from the «رسم» tab. */
+@keyframes sketch-menu-pop {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.sketch-menu-pop {
+  animation: sketch-menu-pop 0.18s ease-out;
+  transform-origin: bottom center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sketch-menu-pop { animation: none; }
+}
+
+/* Indeterminate progress (DWG conversion / large DXF parsing). */
+@keyframes progress-slide {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(320%); }
+}
+.progress-slide {
+  animation: progress-slide 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-slide { animation: none; }
+}
+
+/* Hints toggle (settings → اللغة والأرقام). */
+[data-hints="off"] [data-hint] {
+  display: none !important;
+}
+
+html {
+  font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, system-ui, sans-serif;
+}
+
+body {
+  line-height: 1.8;
+}
+
+/* Latin numerals / coordinates inside Arabic text */
+.num {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+input, select, textarea {
+  font: inherit;
+}
+
+/* Phone tap targets: at least 44px for primary controls. */
+@layer base {
+  button, [role="button"], select, summary {
+    min-height: 2.75rem;
+  }
+  input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.75rem;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+  }
+  /* Report sheets print as clean A4 pages. */
+  .print-sheet {
+    box-shadow: none !important;
+    ring: none;
+    border: 1px solid #cfe0d4;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    margin: 0 0 12mm 0 !important;
+    max-width: none !important;
+  }
+  main {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+}
