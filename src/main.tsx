@@ -7,25 +7,12 @@ import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./theme.css";
-import font400 from "./assets/fonts/ibm-plex-sans-arabic-400.ttf";
-import font600 from "./assets/fonts/ibm-plex-sans-arabic-600.ttf";
-import font700 from "./assets/fonts/ibm-plex-sans-arabic-700.ttf";
 
 // Self-hosted IBM Plex Sans Arabic (OFL) — registered locally instead of
 // the Google Fonts CDN so the interface keeps its typeface offline.
 // Registration only: the browser downloads each weight when text
 // actually uses it (display: swap), instead of forcing all three
 // (~680 KB) to compete with the app bundle at cold start.
-for (const [weight, url] of [["400", font400], ["600", font600], ["700", font700]] as const) {
-  try {
-    const face = new FontFace("IBM Plex Sans Arabic", `url(${url})`, {
-      weight, style: "normal", display: "swap",
-    });
-    (document.fonts as unknown as { add: (f: FontFace) => void }).add(face);
-  } catch {
-    // FontFace unavailable — system Arabic fonts take over.
-  }
-}
 
 // Last-resort error boundary: a render crash must show a message and a
 // reload button, never a silent blank screen.
