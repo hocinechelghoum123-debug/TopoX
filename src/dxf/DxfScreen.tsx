@@ -352,7 +352,63 @@ export function DxfScreen({
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const gestureRef = useRef<{
     startView: View; startX: number; startY: number; pinchDist: number;
+    startMidX: number; startMidY: number; pinched: boolean;
   } | null>(null);
+  // View updates during a gesture go through a ref + one rAF flush.
+  // Calling setView on every pointermove re-rendered the whole screen
+  // and redrew up to 30k canvas entities per event, which on iPhone
+  // saturated the main thread and made pinch/pan feel dead.
+  const viewRef = useRef(view);
+  const viewRafRef = useRef<number | null>(null);
+  useEffect(() => { viewRef.current = view; }, [view]);
+  const scheduleView = (next: View) => {
+    const w = Math.min(1e9, Math.max(1e-4, next.w));
+    viewRef.current = { ...next, w };
+    if (viewRafRef.current !== null) return;
+    viewRafRef.current = window.requestAnimationFrame(() => {
+      viewRafRef.current = null;
+      setView(viewRef.current);
+    });
+  };
+  const zoomBy = (factor: number) => {
+    const v = viewRef.current;
+    scheduleView({ ...v, w: v.w * factor });
+  };
+  // iOS Safari steals pinch as a page gesture unless its proprietary
+  // gesture events are cancelled; wheel must be non-passive to zoom
+  // to cursor instead of scrolling the page.
+  useEffect(() => {
+    const el = previewRef.current;
+    if (!el) return;
+    const stop = (e: Event) => e.preventDefault();
+    const onWheelNative = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const v = viewRef.current;
+      const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+      const w = Math.min(1e9, Math.max(1e-4, v.w * factor));
+      const uppOld = v.w / rect.width;
+      const uppNew = w / rect.width;
+      const dx = e.clientX - (rect.left + rect.width / 2);
+      const dy = e.clientY - (rect.top + rect.height / 2);
+      scheduleView({
+        w,
+        cx: v.cx + dx * (uppOld - uppNew),
+        cy: v.cy - dy * (uppOld - uppNew),
+      });
+    };
+    el.addEventListener("gesturestart", stop);
+    el.addEventListener("gesturechange", stop);
+    el.addEventListener("gestureend", stop);
+    el.addEventListener("wheel", onWheelNative, { passive: false });
+    return () => {
+      el.removeEventListener("gesturestart", stop);
+      el.removeEventListener("gesturechange", stop);
+      el.removeEventListener("gestureend", stop);
+      el.removeEventListener("wheel", onWheelNative);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawing]);
 
   // Elapsed-time ticker so a long conversion visibly progresses
   // (it pauses only during the synchronous wasm/parse burst itself).
@@ -2061,6 +2117,10 @@ export function DxfScreen({
                 ref={previewRef}
                 className="relative h-[78dvh] w-full touch-none overflow-hidden landscape:h-[88dvh]"
                 style={{
+                  touchAction: "none",
+                  overscrollBehavior: "none",
+                  WebkitTouchCallout: "none",
+                  userSelect: "none",
                   background: "#fdfefe",
                   backgroundImage:
                     "linear-gradient(to right, rgba(11,93,59,0.10) 1px, transparent 1px),"
@@ -2070,24 +2130,34 @@ export function DxfScreen({
                   backgroundSize: "28px 28px, 28px 28px, 140px 140px, 140px 140px",
                 }}
                   onPointerDown={(e) => {
-                    (e.target as Element).setPointerCapture(e.pointerId);
+                    // Capture on the stage itself, never e.target:
+                    // the target may be an overlay that unmounts
+                    // mid-gesture (loupe/readout), which drops
+                    // capture and kills the pinch on iOS.
+                    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
                     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
                     const pts = [...pointersRef.current.values()];
-                    gestureRef.current = {
-                      startView: view,
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      pinchDist: pts.length === 2
-                        ? Math.hypot((pts[0]?.x ?? 0) - (pts[1]?.x ?? 0), (pts[0]?.y ?? 0) - (pts[1]?.y ?? 0))
-                        : 0,
-                    };
-                    // Loupe while picking: the magnifier follows the
-                    // snapped point from touch-down until release.
-                    if ((measureMode !== "none" || drawKind) && pts.length === 1) {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      setPicking(toPlan(e.clientX, e.clientY, rect));
-                    } else if (pts.length === 2) {
+                    if (pts.length === 2) {
+                      gestureRef.current = {
+                        startView: viewRef.current,
+                        startX: e.clientX, startY: e.clientY,
+                        pinchDist: Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y),
+                        startMidX: (pts[0]!.x + pts[1]!.x) / 2,
+                        startMidY: (pts[0]!.y + pts[1]!.y) / 2,
+                        pinched: true,
+                      };
                       setPicking(null);
+                    } else if (pts.length === 1) {
+                      gestureRef.current = {
+                        startView: viewRef.current,
+                        startX: e.clientX, startY: e.clientY,
+                        pinchDist: 0, startMidX: e.clientX, startMidY: e.clientY,
+                        pinched: false,
+                      };
+                      if (measureMode !== "none" || drawKind) {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setPicking(toPlan(e.clientX, e.clientY, rect));
+                      }
                     }
                   }}
                   onPointerMove={(e) => {
@@ -2096,27 +2166,34 @@ export function DxfScreen({
                     const gesture = gestureRef.current;
                     if (!gesture) return;
                     const pts = [...pointersRef.current.values()];
-                    if (pts.length === 2 && gesture.pinchDist > 0) {
-                      const dist = Math.hypot(
-                        (pts[0]?.x ?? 0) - (pts[1]?.x ?? 0),
-                        (pts[0]?.y ?? 0) - (pts[1]?.y ?? 0),
-                      );
-                      if (dist > 0) {
-                        setView({ ...gesture.startView, w: gesture.startView.w * (gesture.pinchDist / dist) });
-                      }
-                      return;
-                    }
-                    if (measureMode !== "none" || drawKind) {
-                      // Drag-to-pick under the loupe; release places.
-                      if (pts.length === 1) {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        setPicking(toPlan(e.clientX, e.clientY, rect));
-                      }
-                      return;
-                    }
                     const rect = e.currentTarget.getBoundingClientRect();
+                    if (pts.length === 2 && gesture.pinchDist > 0) {
+                      const dist = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
+                      if (dist <= 0) return;
+                      const midX = (pts[0]!.x + pts[1]!.x) / 2;
+                      const midY = (pts[0]!.y + pts[1]!.y) / 2;
+                      // Anchor zoom on the pinch midpoint so the
+                      // plan point under the fingers stays put.
+                      const sv = gesture.startView;
+                      const w = Math.min(sv.w * 50, Math.max(sv.w / 50, sv.w * (gesture.pinchDist / dist)));
+                      const uppStart = sv.w / rect.width;
+                      const uppNew = w / rect.width;
+                      const anchorE = sv.cx + (gesture.startMidX - (rect.left + rect.width / 2)) * uppStart;
+                      const anchorN = sv.cy - (gesture.startMidY - (rect.top + rect.height / 2)) * uppStart;
+                      scheduleView({
+                        w,
+                        cx: anchorE - (midX - (rect.left + rect.width / 2)) * uppNew,
+                        cy: anchorN + (midY - (rect.top + rect.height / 2)) * uppNew,
+                      });
+                      return;
+                    }
+                    if (pts.length !== 1 || gesture.pinched) return;
+                    if (measureMode !== "none" || drawKind) {
+                      setPicking(toPlan(e.clientX, e.clientY, rect));
+                      return;
+                    }
                     const unitsPerPx = gesture.startView.w / rect.width;
-                    setView({
+                    scheduleView({
                       ...gesture.startView,
                       cx: gesture.startView.cx - (e.clientX - gesture.startX) * unitsPerPx,
                       cy: gesture.startView.cy + (e.clientY - gesture.startY) * unitsPerPx,
@@ -2126,8 +2203,23 @@ export function DxfScreen({
                     const gesture = gestureRef.current;
                     const wasSingle = pointersRef.current.size === 1;
                     pointersRef.current.delete(e.pointerId);
-                    if (pointersRef.current.size === 0) gestureRef.current = null;
-                    if ((measureMode !== "none" || drawKind) && wasSingle && gesture && gesture.pinchDist === 0) {
+                    if (pointersRef.current.size === 1) {
+                      // Pinch -> one finger left: rebase so the
+                      // remaining finger pans from here, no jump
+                      // and no accidental tap placement.
+                      const rest = [...pointersRef.current.values()][0]!;
+                      gestureRef.current = {
+                        startView: viewRef.current,
+                        startX: rest.x, startY: rest.y,
+                        pinchDist: 0, startMidX: rest.x, startMidY: rest.y,
+                        pinched: true,
+                      };
+                    } else if (pointersRef.current.size === 0) {
+                      gestureRef.current = null;
+                      setPicking(null);
+                    }
+                    if ((measureMode !== "none" || drawKind) && wasSingle
+                      && gesture && !gesture.pinched) {
                       const rect = e.currentTarget.getBoundingClientRect();
                       const pt = toPlan(e.clientX, e.clientY, rect);
                       if (drawKind) {
@@ -2139,7 +2231,6 @@ export function DxfScreen({
                         addMeasurePoint(pt);
                       }
                     }
-                    if (pointersRef.current.size === 0) setPicking(null);
                   }}
                   onPointerCancel={(e) => {
                     pointersRef.current.delete(e.pointerId);
@@ -2148,9 +2239,7 @@ export function DxfScreen({
                       setPicking(null);
                     }
                   }}
-                  onWheel={(e) => {
-                    setView((v) => ({ ...v, w: v.w * (e.deltaY > 0 ? 1.15 : 1 / 1.15) }));
-                  }}
+                  onContextMenu={(e) => e.preventDefault()}
               >
                 <DxfCanvas
                   entities={shownEntities}
@@ -2405,12 +2494,12 @@ export function DxfScreen({
                 {/* Zoom +/- floating, left edge */}
                 <div className="absolute left-2 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1.5"
                   onPointerDown={(e) => e.stopPropagation()}>
-                  <button type="button" aria-label={t("تكبير")} onClick={() => setView((v) => ({ ...v, w: v.w / 1.4 }))}
-                    className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 text-[#0B5D3B] shadow ring-1 ring-[var(--border)] active:scale-95">
+                  <button type="button" aria-label={t("تكبير")} onPointerDown={(e) => { e.stopPropagation(); zoomBy(1 / 1.4); }}
+                    className="flex h-11 w-11 touch-manipulation items-center justify-center rounded-full bg-white/95 text-[#0B5D3B] shadow ring-1 ring-[var(--border)] active:scale-95">
                     <Plus size={22} aria-hidden />
                   </button>
-                  <button type="button" aria-label={t("تصغير")} onClick={() => setView((v) => ({ ...v, w: v.w * 1.4 }))}
-                    className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 text-[#0B5D3B] shadow ring-1 ring-[var(--border)] active:scale-95">
+                  <button type="button" aria-label={t("تصغير")} onPointerDown={(e) => { e.stopPropagation(); zoomBy(1.4); }}
+                    className="flex h-11 w-11 touch-manipulation items-center justify-center rounded-full bg-white/95 text-[#0B5D3B] shadow ring-1 ring-[var(--border)] active:scale-95">
                     <Minus size={22} aria-hidden />
                   </button>
                   <button type="button" aria-label={t("ملاءمة الشاشة")} onClick={() => setView(fitView(drawing, aspectRef.current))}
