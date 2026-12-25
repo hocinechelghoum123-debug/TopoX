@@ -6,7 +6,7 @@ import { useT, type Lang } from "../i18n";
 import { daysUntil, formatDate, formatDateTime, mergePrefs, proFeaturesLocked, todayStr, type Project, type State } from "../lib";
 import { EmptyState, ExampleBadge, Modal, PrimaryButton } from "../ui";
 import { SketchPreview } from "../Sketch";
-import { SubscriptionBanner } from "../Subscription";
+import { SubscriptionBanner } from "../shared/SubscriptionBits";
 import { ProjectCard, ProjectForm } from "../projects/Projects";
 import type { Route } from "../shared/route";
 import { OnlineBadge } from "../shared/offline";

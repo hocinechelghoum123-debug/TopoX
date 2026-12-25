@@ -54,6 +54,14 @@ import {
   type MeasurementPin, type PdfPin, type PlanAnnotations,
 } from "../field/fieldTools";
 import { L, useTri } from "../field/tri";
+import { PromptDialog, type PromptRequest } from "./PromptDialog";
+import {
+  loadAnnotations, loadFavorites, loadMarkup, loadRecent, recentBlobKey,
+  saveAnnotations, saveFavorites, saveMarkup, saveRecent, withDeadline,
+  type CadPanel, type DrawKind, type MarkupShape, type MeasureMode,
+  type MeasurePoint, type NotePin, type RecentFile,
+} from "./readerStore";
+
 
 const PALETTE = ["#0B5D3B", "#F5C400", "#16a34a", "#2563eb", "#dc2626", "#0891b2", "#c026d3", "#65a30d"];
 
@@ -95,56 +103,6 @@ function fitAllView(drawing: DxfDrawing, aspect: number = ASPECT): View {
 }
 
 
-/** Race an await against a deadline so nothing can hang silently. */
-function withDeadline<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms),
-    ),
-  ]);
-}
-
-type MeasureMode = "none" | "distance" | "polygon" | "angle" | "coord" | "note" | "continuous" | "facade" | "arcLength" | "entity" | "scaleCal";
-
-// Mini-CAD style reader chrome: slim right toolbar, floating tool
-// panels, and markup shapes drawn over the plan (the source file is
-// never modified; shapes persist per file name on-device).
-type CadPanel = "annotation" | "draw" | "edit" | "layer" | "measure" | "dimension" | "color";
-type DrawKind = "point" | "line" | "polyline" | "polygon" | "rect" | "circle" | "arc" | "text" | "dimension"
-  | "sketch" | "smartpen" | "arrow" | "revcloud" | "leader" | "multileader" | "ellipse" | "image" | "recording"
-  | "dimLinear" | "dimAngular" | "dimRadius" | "dimDiameter" | "dimArc";
-interface MarkupShape {
-  id: string;
-  kind: DrawKind;
-  points: { e: number; n: number }[];
-  text?: string;
-  color?: string;
-  layer?: string;
-  annotation?: boolean;
-  image?: string;
-  audio?: string;
-}
-const MARKUP_KEY = "topox-cad-markup-v1";
-function loadMarkup(fileName: string): MarkupShape[] {
-  try {
-    const all = JSON.parse(window.localStorage.getItem(MARKUP_KEY) ?? "{}") as Record<string, unknown>;
-    const value = all[fileName];
-    if (!Array.isArray(value)) return [];
-    return value.filter((v): v is MarkupShape =>
-      !!v && typeof v === "object"
-      && typeof (v as MarkupShape).id === "string"
-      && Array.isArray((v as MarkupShape).points)).slice(0, 200);
-  } catch { return []; }
-}
-function saveMarkup(fileName: string, shapes: MarkupShape[]) {
-  try {
-    const all = JSON.parse(window.localStorage.getItem(MARKUP_KEY) ?? "{}") as Record<string, unknown>;
-    if (shapes.length) all[fileName] = shapes; else delete all[fileName];
-    window.localStorage.setItem(MARKUP_KEY, JSON.stringify(all));
-  } catch { /* storage unavailable */ }
-}
-
 /** Fit a view around an entity set (Model or one Layout). */
 function fitEntities(
   entities: DxfEntity[],
@@ -161,72 +119,6 @@ function fitEntities(
     w: Math.max(w, h * aspect) * 1.15,
   };
 }
-
-// ----- Recent CAD files + plan note pins (on-device) -----
-const RECENT_KEY = "topox-recent-cad-v1";
-const NOTES_KEY = "topox-cad-notes-v1";
-interface RecentFile {
-  name: string; size: number; at: string; libraryId?: number;
-  /** IndexedDB key of the original file bytes, kept on-device so a
-   * tap on the recent entry reopens it directly (original DWG is
-   * stored and reconverted, never the huge converted DXF). */
-  blobKey?: string;
-}
-/** Deterministic per-name key: the recent list is deduped by name,
- * so re-opening a newer copy simply replaces the stored bytes. */
-const recentBlobKey = (name: string) => `recent-cad/${name}`;
-interface NotePin { id: string; e: number; n: number; text: string; at: string }
-
-function loadRecent(): RecentFile[] {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(RECENT_KEY) ?? "[]") as unknown;
-    if (Array.isArray(parsed)) {
-      return parsed.filter((r): r is RecentFile =>
-        !!r && typeof r === "object"
-        && typeof (r as RecentFile).name === "string"
-        && typeof (r as RecentFile).size === "number"
-        && typeof (r as RecentFile).at === "string")
-        .map((r) => ({
-          name: r.name, size: r.size, at: r.at,
-          libraryId: typeof r.libraryId === "number" ? r.libraryId : undefined,
-          blobKey: typeof r.blobKey === "string" ? r.blobKey : undefined,
-        })).slice(0, 8);
-    }
-  } catch { /* storage unavailable */ }
-  return [];
-}
-function saveRecent(list: RecentFile[]) {
-  try { window.localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 8))); }
-  catch { /* ignore */ }
-}
-const FAV_KEY = "topox-cad-favorites-v1";
-function loadFavorites(): string[] {
-  try {
-    const v = JSON.parse(window.localStorage.getItem(FAV_KEY) ?? "[]") as unknown;
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch { return []; }
-}
-function loadAnnotations(fileName: string): PlanAnnotations {
-  try {
-    const all = JSON.parse(window.localStorage.getItem(NOTES_KEY) ?? "{}") as Record<string, unknown>;
-    const value = all[fileName];
-    return value === undefined
-      ? { notes: [], measurements: [], pdfPins: [] }
-      : parsePlanAnnotations(JSON.stringify(value));
-  } catch { return { notes: [], measurements: [], pdfPins: [] }; }
-}
-function saveAnnotations(fileName: string, annotations: PlanAnnotations) {
-  try {
-    const all = JSON.parse(window.localStorage.getItem(NOTES_KEY) ?? "{}") as Record<string, unknown>;
-    if (annotations.notes.length || annotations.measurements.length || annotations.pdfPins.length) {
-      all[fileName] = annotations;
-    } else {
-      delete all[fileName];
-    }
-    window.localStorage.setItem(NOTES_KEY, JSON.stringify(all));
-  } catch { /* ignore */ }
-}
-interface MeasurePoint { e: number; n: number; snapped: boolean; snapKind?: string }
 
 function ProgressBar({ label, pct }: { label: string; pct?: number | null }) {
   return (
@@ -335,6 +227,18 @@ export function DxfScreen({
   const [customLayers, setCustomLayers] = useState<string[]>([]);
   const [prevHidden, setPrevHidden] = useState<Set<string> | null>(null);
   const [toolMsg, setToolMsg] = useState("");
+  // In-app prompt dialog (replaces window.prompt): one request at a
+  // time, callback receives the string or null on cancel.
+  const [promptReq, setPromptReq] = useState<PromptRequest | null>(null);
+  const askPrompt = (
+    title: string,
+    initial: string,
+    inputMode: PromptRequest["inputMode"],
+    onSubmit: (value: string | null) => void,
+  ) => setPromptReq({
+    title, initial, inputMode,
+    onSubmit: (value) => { setPromptReq(null); onSubmit(value); },
+  });
   const [recording, setRecording] = useState(false);
   const recorderRef = useRef<{ rec: MediaRecorder; chunks: Blob[]; at: { e: number; n: number } } | null>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -1631,11 +1535,24 @@ export function DxfScreen({
     setShapes(next);
   };
   const finishShape = (kind: DrawKind, pts: { e: number; n: number }[]) => {
-    let text: string | undefined;
     if (kind === "text") {
-      text = window.prompt(t3(L("اكتب النص", "Texte", "Text")), "")?.trim() || undefined;
-      if (!text) { setDraftPts([]); return; }
+      askPrompt(t3(L("اكتب النص", "Texte", "Text")), "", "text", (raw) => {
+        const text = raw?.trim() || undefined;
+        if (!text) { setDraftPts([]); return; }
+        createShape(kind, pts, text);
+      });
+      return;
     }
+    if ((kind === "leader" || kind === "multileader") && pts.length >= 2) {
+      askPrompt(t3(L("نص القائد", "Texte du repère", "Leader text")), "", "text", (raw) => {
+        createShape(kind, pts, raw?.trim() || undefined);
+      });
+      return;
+    }
+    createShape(kind, pts, undefined);
+  };
+  const createShape = (kind: DrawKind, pts: { e: number; n: number }[], presetText: string | undefined) => {
+    let text: string | undefined = presetText;
     if ((kind === "dimension" || kind === "dimLinear") && pts.length >= 2) {
       const d = kind === "dimLinear"
         ? Math.max(Math.abs(pts[1]!.e - pts[0]!.e), Math.abs(pts[1]!.n - pts[0]!.n))
@@ -1657,9 +1574,6 @@ export function DxfScreen({
       let len = 0;
       for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i]!.e - pts[i-1]!.e, pts[i]!.n - pts[i-1]!.n);
       text = `${fmt(len * scaleFactor, precision)} m`;
-    }
-    if ((kind === "leader" || kind === "multileader") && pts.length >= 2 && !text) {
-      text = window.prompt(t3(L("نص القائد", "Texte du repère", "Leader text")), "")?.trim() || undefined;
     }
     const shape: MarkupShape = {
       id: `${Date.now()}-${shapes.length}`, kind, points: pts, text,
@@ -1745,7 +1659,7 @@ export function DxfScreen({
     const replace = (points: { e: number; n: number }[], kind: DrawKind = sh.kind) =>
       commitShapes(shapes.map((x) => x.id === sh.id ? { ...x, points, kind } : x));
     if (op === "divide") {
-      const raw = window.prompt(t3(L("عدد الأقسام", "Nombre de divisions", "Number of divisions")), "4");
+      askPrompt(t3(L("عدد الأقسام", "Nombre de divisions", "Number of divisions")), "4", "numeric", (raw) => {
       const count = Math.max(2, Math.min(100, Math.round(Number(raw) || 0)));
       if (!raw || !count) return;
       let total = 0;
@@ -1766,10 +1680,11 @@ export function DxfScreen({
       }
       commitShapes([...shapes, ...marks]);
       setToolMsg(`${marks.length} ${t3(L("نقطة تقسيم", "points de division", "division point(s)"))}`);
+      });
       return;
     }
     if (op === "offset") {
-      const raw = window.prompt(t3(L("مسافة الإزاحة (م)", "Distance de décalage (m)", "Offset distance (m)")), fmt(view.w / 50, 2));
+      askPrompt(t3(L("مسافة الإزاحة (م)", "Distance de décalage (m)", "Offset distance (m)")), fmt(view.w / 50, 2), "decimal", (raw) => {
       const dist = Number(raw);
       if (!raw || !Number.isFinite(dist) || dist === 0) return;
       const off = pts.map((pt, i) => {
@@ -1780,6 +1695,7 @@ export function DxfScreen({
       const copy: MarkupShape = { ...sh, id: `${Date.now()}-offset`, points: off };
       commitShapes([...shapes, copy]);
       setSelectedShapeId(copy.id);
+      });
       return;
     }
     if (op === "extend" || op === "trim") {
@@ -1853,11 +1769,13 @@ export function DxfScreen({
     if (!drawing) return;
     const all = [...drawing.layers.map((l) => l.name), ...customLayers];
     if (op === "new") {
-      const name = window.prompt(t3(L("اسم الطبقة الجديدة", "Nom du nouveau calque", "New layer name")), "")?.trim();
-      if (!name) return;
-      if (!all.includes(name)) setCustomLayers((prev) => [...prev, name]);
-      setCurrentLayer(name);
-      setToolMsg(`${t3(L("الطبقة الحالية", "Calque courant", "Current layer"))}: ${name}`);
+      askPrompt(t3(L("اسم الطبقة الجديدة", "Nom du nouveau calque", "New layer name")), "", "text", (raw) => {
+        const name = raw?.trim();
+        if (!name) return;
+        if (!all.includes(name)) setCustomLayers((prev) => [...prev, name]);
+        setCurrentLayer(name);
+        setToolMsg(`${t3(L("الطبقة الحالية", "Calque courant", "Current layer"))}: ${name}`);
+      });
     } else if (op === "off") {
       setPrevHidden(new Set(hidden));
       setHidden((prev) => new Set([...prev, currentLayer]));
@@ -1870,13 +1788,16 @@ export function DxfScreen({
       setPrevHidden(new Set(hidden));
       setHidden(new Set());
     } else if (op === "makeCurrent") {
-      const name = window.prompt(
+      askPrompt(
         `${t3(L("اسم الطبقة", "Nom du calque", "Layer name"))}:
-${all.join(", ")}`, currentLayer)?.trim();
-      if (name && all.includes(name)) {
-        setCurrentLayer(name);
-        setHidden((prev) => { const next = new Set(prev); next.delete(name); return next; });
-      }
+${all.join(", ")}`,
+        currentLayer, "text", (raw) => {
+          const name = raw?.trim();
+          if (name && all.includes(name)) {
+            setCurrentLayer(name);
+            setHidden((prev) => { const next = new Set(prev); next.delete(name); return next; });
+          }
+        });
     }
   };
   const hitShape = (pt: { e: number; n: number }): MarkupShape | null => {
@@ -2228,7 +2149,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
                       aria-label={`${t3(L("مفضلة", "Favori", "Favorite"))} ${row.name}`}
                       onClick={() => setFavorites((prev) => {
                         const next = fav ? prev.filter((n) => n !== row.name) : [...prev, row.name];
-                        try { window.localStorage.setItem(FAV_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+                        saveFavorites(next);
                         return next;
                       })}
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95">
@@ -3442,12 +3363,13 @@ ${all.join(", ")}`, currentLayer)?.trim();
                         <button type="button"
                           onClick={() => {
                             const drawn = Math.hypot(measurePts[1]!.e - measurePts[0]!.e, measurePts[1]!.n - measurePts[0]!.n);
-                            const raw = window.prompt(t3(L("المسافة الحقيقية (م)", "Distance réelle (m)", "Real distance (m)")), "");
-                            const real = Number(raw);
-                            if (raw && real > 0 && drawn > 0) {
-                              setScaleFactor(real / drawn);
-                              setToolMsg(`×${fmt(real / drawn, 4)}`);
-                            }
+                            askPrompt(t3(L("المسافة الحقيقية (م)", "Distance réelle (m)", "Real distance (m)")), "", "decimal", (raw) => {
+                              const real = Number(raw);
+                              if (raw && real > 0 && drawn > 0) {
+                                setScaleFactor(real / drawn);
+                                setToolMsg(`×${fmt(real / drawn, 4)}`);
+                              }
+                            });
                           }}
                           className="flex h-11 items-center gap-1 rounded-full bg-[#0B5D3B] px-4 font-bold text-white active:scale-95">
                           <Gauge size={18} aria-hidden />
@@ -4024,6 +3946,13 @@ ${all.join(", ")}`, currentLayer)?.trim();
           </>
         )}
       </div>
+      {promptReq && (
+        <PromptDialog
+          request={promptReq}
+          okLabel={t3(L("تأكيد", "Confirmer", "Confirm"))}
+          cancelLabel={t("إلغاء")}
+        />
+      )}
     </div>
   );
 }

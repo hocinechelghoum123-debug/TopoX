@@ -437,6 +437,7 @@ describe("huge DXF streaming parser (221 MB converted DXF case)", () => {
     expect(src).not.toContain("HUGE_DXF_BYTES");
     // dwg.ts embeds it as `const parseDxfHugeCore = (<fn>);` because
     // the minifier renames the declaration.
+    // biome-ignore lint/security/noGlobalEval: test-only, evaluates our own serialised worker core to prove it is self-contained
     const fn = eval(`(function () { const parseDxfHugeCore = (${src}); return parseDxfHugeCore; })()`) as typeof parseDxfHugeCore;
     const d = await fn(new TextEncoder().encode(SAMPLE_DXF), {});
     expect(d.entities.length).toBeGreaterThan(10);

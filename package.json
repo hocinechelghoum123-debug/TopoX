@@ -1,1 +1,35 @@
-{"dependencies":{"@tanstack/react-query":"5.100.10","lucide-react":"0.469.0","react":"19.2.5","react-dom":"19.2.5"},"description":"TOPOX · مسّاحي — One Platform. All Surveying Solutions. Standalone web app (Vite + React + TypeScript), data stored on-device.","devDependencies":{"@tailwindcss/vite":"4.1.13","@types/react":"19.2.14","@types/react-dom":"19.2.3","@vitejs/plugin-react":"^4.4.1","tailwindcss":"4.1.13","tailwindcss-safe-area":"1.3.0","typescript":"5.6.3","vite":"^6.3.5"},"engines":{"node":">=18"},"name":"topox","private":true,"scripts":{"build":"tsc --noEmit && vite build","dev":"vite","preview":"vite preview","test":"bun test","typecheck":"tsc --noEmit"},"type":"module","version":"1.0.0"}
+{
+  "dependencies": {
+    "@tanstack/react-query": "5.100.10",
+    "lucide-react": "0.469.0",
+    "react": "19.2.5",
+    "react-dom": "19.2.5"
+  },
+  "description": "TOPOX · مسّاحي — One Platform. All Surveying Solutions. Standalone web app (Vite + React + TypeScript), data stored on-device.",
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@tailwindcss/vite": "4.1.13",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "4.1.13",
+    "tailwindcss-safe-area": "1.3.0",
+    "typescript": "5.6.3",
+    "vite": "^6.3.5"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "topox",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "dev": "vite",
+    "preview": "vite preview",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome lint ."
+  },
+  "type": "module",
+  "version": "1.0.0"
+}

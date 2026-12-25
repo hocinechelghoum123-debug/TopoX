@@ -360,13 +360,15 @@ export function pointsToKml(points: ConvPoint[], zone = 31): string {
 export function parseKmlPoints(text: string, zone = 31): ConvPoint[] {
   const out: ConvPoint[] = [];
   const re = /<Placemark>[\s\S]*?(?:<name>([^<]*)<\/name>)?[\s\S]*?<coordinates>([^<]+)<\/coordinates>[\s\S]*?<\/Placemark>/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
+  let m = re.exec(text);
+  while (m !== null) {
     const [lon, lat, z] = (m[2] ?? "").trim().split(",").map(Number);
-    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
-    const utm = latLonToUtm(lat ?? 0, lon ?? 0, zone);
-    out.push({ name: (m[1] ?? `P${out.length + 1}`).trim() || `P${out.length + 1}`,
-      e: utm.easting, n: utm.northing, z: Number.isFinite(z) ? (z ?? null) : null });
+    if (Number.isFinite(lon) && Number.isFinite(lat)) {
+      const utm = latLonToUtm(lat ?? 0, lon ?? 0, zone);
+      out.push({ name: (m[1] ?? `P${out.length + 1}`).trim() || `P${out.length + 1}`,
+        e: utm.easting, n: utm.northing, z: Number.isFinite(z) ? (z ?? null) : null });
+    }
+    m = re.exec(text);
   }
   return out;
 }

@@ -17,17 +17,9 @@ import {
 } from "./lib";
 import type { Route } from "./shared/route";
 import { Home, FloatingButton } from "./home/Home";
-import { ProjectDetail } from "./projects/Projects";
-import { NotesScreen } from "./notes/Notes";
-import { JobDetail, QuantitiesScreen } from "./quantities/Quantities";
-import { EquipmentScreen } from "./equipment/Equipment";
-import { LibraryScreen } from "./library/Library";
-import { SearchScreen } from "./search/Search";
-import { ClientsScreen, ClientDetail } from "./clients/Clients";
 import { TopoxLogo, TAGLINE_KEY } from "./brand/Logo";
 import { ReminderBanner } from "./field/FieldPanels";
-import { SketchScreen } from "./Sketch";
-import { PreviewBar, SubscriptionScreen } from "./Subscription";
+import { PreviewBar } from "./shared/SubscriptionBits";
 import {
   OfflineBanner, cacheState, flushQueue, readCachedState, useOnline,
 } from "./shared/offline";
@@ -55,6 +47,31 @@ const SimulatorScreen = lazy(() =>
   import("./kit/Learn").then((m) => ({ default: m.SimulatorScreen })));
 const PlanFilesScreen = lazy(() =>
   import("./field/PlanFiles").then((m) => ({ default: m.PlanFilesScreen })));
+// Secondary screens lazy-load too (Phase A bundle diet): home is the
+// only eager screen, everything else is a precached chunk, so offline
+// behaviour is unchanged while first load on weak connections shrinks.
+const ProjectDetail = lazy(() =>
+  import("./projects/Projects").then((m) => ({ default: m.ProjectDetail })));
+const NotesScreen = lazy(() =>
+  import("./notes/Notes").then((m) => ({ default: m.NotesScreen })));
+const QuantitiesScreen = lazy(() =>
+  import("./quantities/Quantities").then((m) => ({ default: m.QuantitiesScreen })));
+const JobDetail = lazy(() =>
+  import("./quantities/Quantities").then((m) => ({ default: m.JobDetail })));
+const EquipmentScreen = lazy(() =>
+  import("./equipment/Equipment").then((m) => ({ default: m.EquipmentScreen })));
+const LibraryScreen = lazy(() =>
+  import("./library/Library").then((m) => ({ default: m.LibraryScreen })));
+const SearchScreen = lazy(() =>
+  import("./search/Search").then((m) => ({ default: m.SearchScreen })));
+const ClientsScreen = lazy(() =>
+  import("./clients/Clients").then((m) => ({ default: m.ClientsScreen })));
+const ClientDetail = lazy(() =>
+  import("./clients/Clients").then((m) => ({ default: m.ClientDetail })));
+const SketchScreen = lazy(() =>
+  import("./Sketch").then((m) => ({ default: m.SketchScreen })));
+const SubscriptionScreen = lazy(() =>
+  import("./Subscription").then((m) => ({ default: m.SubscriptionScreen })));
 
 function ScreenFallback() {
   const { t } = useT();
