@@ -173,13 +173,32 @@ export function normalizeStore(parsed: unknown): Store | null {
   }
   for (const key of COLLECTIONS) {
     const rows = store[key] as unknown;
+    const seen = new Set<number>();
     (store as unknown as Record<string, unknown>)[key] = Array.isArray(rows)
-      ? rows.filter((r) => r && typeof r === "object" && !Array.isArray(r))
+      ? rows.filter((r) => {
+          if (!r || typeof r !== "object" || Array.isArray(r)) return false;
+          const id = (r as { id?: unknown }).id;
+          // Duplicate/non-numeric ids make edit/delete hit the wrong
+          // record. Keep the first valid row; invalid rows cannot be
+          // addressed safely by any screen.
+          if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0 || seen.has(id)) {
+            return false;
+          }
+          seen.add(id);
+          return true;
+        })
       : [];
   }
   if (!store.nextId || typeof store.nextId !== "object" || Array.isArray(store.nextId)) {
     store.nextId = {};
   }
+  for (const [key, value] of Object.entries(store.nextId)) {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+      delete store.nextId[key];
+    }
+  }
+  // A missing/reset counter must never reissue an existing id.
+  resyncIds(store);
   if (!store.settings.prefs || typeof store.settings.prefs !== "object"
     || Array.isArray(store.settings.prefs)) {
     store.settings.prefs = {};
@@ -224,6 +243,14 @@ export function saveStore(): void {
   try {
     window.localStorage.setItem(STORE_KEY, JSON.stringify(cache));
   } catch {
+    // Roll the in-memory cache back to the last persisted document.
+    // Otherwise a mutation that reported failure would silently appear
+    // in the UI and could be persisted by a later unrelated save.
+    try {
+      const raw = window.localStorage.getItem(STORE_KEY);
+      const persisted = raw ? normalizeStore(JSON.parse(raw) as unknown) : null;
+      if (persisted) cache = persisted;
+    } catch { /* keep the error below; storage is unavailable/full */ }
     throw new Error(
       "مساحة التخزين المحلية ممتلئة. صدّر نسخة احتياطية من الإعدادات ثم احذف بعض البيانات أو الملفات.",
     );
@@ -255,8 +282,9 @@ export function resyncIds(store: Store): void {
     ["expenses", store.expenses ?? []],
   ];
   for (const [name, rows] of collections) {
-    const max = rows.reduce((m, r) => Math.max(m, r.id), 0);
-    store.nextId[name] = Math.max(store.nextId[name] ?? 1, max + 1);
+    const max = rows.reduce((m, r) => Math.max(m, Number.isSafeInteger(r.id) ? r.id : 0), 0);
+    const current = store.nextId[name];
+    store.nextId[name] = Math.max(Number.isSafeInteger(current) ? (current as number) : 1, max + 1);
   }
 }
 

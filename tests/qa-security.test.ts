@@ -24,7 +24,7 @@ describe("normalizeStore", () => {
     expect(out?.expenses).toEqual([]);
     expect(out?.points).toEqual([]);
     expect(out?.notes).toHaveLength(1);
-    expect(out?.nextId).toEqual({});
+    expect(out?.nextId.projects).toBeGreaterThan(1); // counters resynced, never reissue ids
   });
   test("non-stores are rejected (caller preserves + reseeds)", () => {
     expect(normalizeStore(null)).toBeNull();

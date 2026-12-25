@@ -15,7 +15,7 @@ import {
   formatDateTime, mergePrefs, num, proFeaturesLocked, setDigitMode,
   type Sketch, type State,
 } from "./lib";
-import type { Route } from "./shared/route";
+import { routeFromHash, routeKey, routeToHash, type Route } from "./shared/route";
 import { Home, FloatingButton } from "./home/Home";
 import { TopoxLogo, TAGLINE_KEY } from "./brand/Logo";
 import { ReminderBanner } from "./field/FieldPanels";
@@ -237,14 +237,30 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
       // storage unavailable; server prefs still persist the choice
     }
   }, [prefs.theme, prefs.hints]);
-  const [route, setRoute] = useState<Route>({ kind: "home" });
+  const [route, setRoute] = useState<Route>(() =>
+    typeof window === "undefined" ? { kind: "home" } : routeFromHash(window.location.hash));
   // Heavy screens are NOT preloaded at startup: executing the DXF,
   // Mini CAD, reports and plan-file modules right after first paint
   // put enough memory/CPU pressure on iPhone to get the web view
   // killed and reloaded in a blank-spinner loop (2026-12-24). They
   // initialise on first tap instead; the bundle is already on-device
   // by then, so opening them still works offline.
+  // Android/browser Back must move through TOPOX screens, not leave
+  // the installed app. Hash history needs no server rewrite and keeps
+  // entity ids only in the URL.
+  useEffect(() => {
+    const onPopState = () => {
+      setRoute(routeFromHash(window.location.hash));
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
   const go = (r: Route) => {
+    const hash = routeToHash(r);
+    if (window.location.hash !== hash) {
+      window.history.pushState(null, "", hash);
+    }
     setRoute(r);
     window.scrollTo({ top: 0 });
   };
@@ -273,7 +289,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
           <ReminderBanner state={state} onOpen={() => go({ kind: "notes" })} />
         )}
         <Suspense fallback={<ScreenFallback />}>
-        <div key={route.kind} className={dxfFull ? undefined : "screen-enter"}>
+        <div key={routeKey(route)} className={dxfFull ? undefined : "screen-enter"}>
         {route.kind === "home" && <Home state={state} go={go} onChangeLang={onChangeLang} />}
         {route.kind === "projects" && <ProjectsScreen state={state} go={go} />}
         {route.kind === "project" && (

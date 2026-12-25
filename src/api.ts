@@ -91,6 +91,16 @@ export function safeHttpLink(value: unknown): string {
   }
 }
 
+/** Coordinates persisted to JSON must be finite: NaN/Infinity would
+ *  serialise as null and silently corrupt a surveying point. */
+export function assertFinitePoint(e: unknown, n: unknown, z: unknown): void {
+  if (typeof e !== "number" || !Number.isFinite(e)
+    || typeof n !== "number" || !Number.isFinite(n)
+    || (z !== null && z !== undefined && (typeof z !== "number" || !Number.isFinite(z)))) {
+    throw new Error("إحداثيات النقطة غير صالحة. تحقق من E وN وZ ثم حاول مرة أخرى.");
+  }
+}
+
 const byIdDesc = <T extends { id: number }>(a: T, b: T) => b.id - a.id;
 const byIdAsc = <T extends { id: number }>(a: T, b: T) => a.id - b.id;
 
@@ -108,13 +118,18 @@ export const api = {
         Promise.all(db.siteNotes.map((n) => blobUrl(n.audioBlobKey))),
         blobUrl(s.companyLogoBlobKey),
       ]);
+    const attachmentUrlById = new Map(db.attachments.map((a, i) => [a.id, attachmentUrls[i] ?? null]));
+    const libraryUrlById = new Map(db.library.map((l, i) => [l.id, libraryUrls[i] ?? null]));
+    const benchmarkUrlById = new Map(db.benchmarks.map((b, i) => [b.id, benchmarkUrls[i] ?? null]));
+    const sitePhotoUrlById = new Map(db.siteNotes.map((n, i) => [n.id, sitePhotoUrls[i] ?? null]));
+    const siteAudioUrlById = new Map(db.siteNotes.map((n, i) => [n.id, siteAudioUrls[i] ?? null]));
     return {
       projects: [...db.projects].sort(byIdDesc),
       clients: [...db.clients].sort((a, b) => a.name.localeCompare(b.name)),
       attachments: [...db.attachments].sort(byIdDesc).map((a) => ({
         id: a.id, projectId: a.projectId, name: a.name, mimeType: a.mimeType,
         sizeBytes: a.sizeBytes,
-        url: attachmentUrls[db.attachments.indexOf(a)] ?? null,
+        url: attachmentUrlById.get(a.id) ?? null,
         createdAt: a.createdAt,
       })),
       projectEvents: [...db.projectEvents].sort(byIdDesc).slice(0, 2000),
@@ -134,7 +149,7 @@ export const api = {
         link: l.link, sizeLabel: l.sizeLabel,
         hasFile: Boolean(l.blobKey), mimeType: l.mimeType,
         sizeBytes: l.sizeBytes,
-        url: libraryUrls[db.library.indexOf(l)] ?? null,
+        url: libraryUrlById.get(l.id) ?? null,
         notesJson: l.notesJson,
         isExample: l.isExample, deletedAt: l.deletedAt,
         createdAt: l.createdAt,
@@ -146,7 +161,7 @@ export const api = {
           id: b.id, projectId: b.projectId, name: b.name, kind: b.kind,
           status: b.status, e: b.e, n: b.n, z: b.z,
           description: b.description,
-          photoUrl: benchmarkUrls[db.benchmarks.indexOf(b)] ?? null,
+          photoUrl: benchmarkUrlById.get(b.id) ?? null,
           photoMimeType: b.photoMimeType, photoName: b.photoName,
           createdAt: b.createdAt, updatedAt: b.updatedAt,
         })),
@@ -155,9 +170,9 @@ export const api = {
         .map((n) => ({
           id: n.id, projectId: n.projectId, title: n.title, body: n.body,
           reminderDate: n.reminderDate,
-          photoUrl: sitePhotoUrls[db.siteNotes.indexOf(n)] ?? null,
+          photoUrl: sitePhotoUrlById.get(n.id) ?? null,
           photoMimeType: n.photoMimeType, photoName: n.photoName,
-          audioUrl: siteAudioUrls[db.siteNotes.indexOf(n)] ?? null,
+          audioUrl: siteAudioUrlById.get(n.id) ?? null,
           audioMimeType: n.audioMimeType, audioName: n.audioName,
           audioDurationSecs: n.audioDurationSecs,
           createdAt: n.createdAt, updatedAt: n.updatedAt,
@@ -237,8 +252,9 @@ export const api = {
     let id = args.id ?? 0;
     if (args.id) {
       const before = db.projects.find((p) => p.id === args.id);
-      const statusChanged = Boolean(before && before.status !== args.status);
-      if (before) Object.assign(before, values);
+      if (!before) throw new Error("المشروع المطلوب غير موجود. حدّث الصفحة ثم حاول مرة أخرى.");
+      const statusChanged = before.status !== args.status;
+      Object.assign(before, values);
       logProjectEvent(db, args.id,
         statusChanged ? "status-changed" : "updated",
         statusChanged ? args.status : name);
@@ -280,6 +296,14 @@ export const api = {
   }) {
     const db = store();
     const name = required(args.name, "اسم النقطة مطلوب");
+    if (!db.projects.some((p) => p.id === args.projectId)) {
+      throw new Error("المشروع المختار غير موجود.");
+    }
+    assertFinitePoint(args.e, args.n, args.z);
+    if (args.accuracy !== null && args.accuracy !== undefined
+      && (!Number.isFinite(args.accuracy) || args.accuracy < 0)) {
+      throw new Error("دقة النقطة غير صالحة.");
+    }
     const id = nextId(db, "points");
     db.points.push({
       id, projectId: args.projectId, name, e: args.e, n: args.n, z: args.z,
@@ -311,6 +335,9 @@ export const api = {
     const db = store();
     if (args.points.length === 0) throw new Error("لا نقاط للاستيراد.");
     if (args.points.length > 5000) throw new Error("الحد الأقصى 5000 نقطة في الاستيراد الواحد.");
+    // Validate the whole batch before creating a project or writing
+    // any point, so a bad row cannot leave a partial import behind.
+    for (const p of args.points) assertFinitePoint(p.e, p.n, p.z);
     let projectId = args.projectId ?? 0;
     if (!projectId) {
       const name = (args.newProjectName ?? "").trim();
