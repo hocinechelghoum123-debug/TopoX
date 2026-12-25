@@ -63,7 +63,7 @@ function HelpSheet({ onClose, go }: { onClose: () => void; go: (r: Route) => voi
     {
       icon: "projects", title: t("المشاريع"),
       body: t("ابدأ بمشروع جديد، أضف نقاط الرفع E/N/Z، ثم صدّرها CSV أو DXF."),
-      route: { kind: "home" },
+      route: { kind: "projects" },
     },
     {
       icon: "calculator", title: t("حقيبة المساح"),
@@ -410,14 +410,23 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
             {t("مشاريع حديثة")} <span className="text-[var(--dim)]">·</span>{" "}
             <span className="num">{state.projects.length}</span>
           </h2>
-          <button
-            type="button"
-            onClick={newProject}
-            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--surface)] px-4 font-bold text-[var(--accent-ink)] shadow-sm ring-1 ring-[var(--accent)]/70 active:scale-95"
-          >
-            <Plus size={19} aria-hidden />
-            {t("مشروع جديد")}
-          </button>
+          <span className="flex shrink-0 gap-2">
+            <button
+              type="button"
+              onClick={() => go({ kind: "projects" })}
+              className="flex h-11 items-center rounded-full bg-[var(--navy)] px-4 font-bold text-[var(--on-navy)] active:scale-95"
+            >
+              {t3(L("إدارة المشاريع", "Gestion des projets", "Manage projects"))}
+            </button>
+            <button
+              type="button"
+              onClick={newProject}
+              className="flex h-11 items-center gap-1.5 rounded-full bg-[var(--surface)] px-4 font-bold text-[var(--accent-ink)] shadow-sm ring-1 ring-[var(--accent)]/70 active:scale-95"
+            >
+              <Plus size={19} aria-hidden />
+              {t("مشروع جديد")}
+            </button>
+          </span>
         </div>
         {locked && (
           <p className="mb-3 flex items-center gap-2 rounded-xl bg-[var(--accent)]/15 px-3 py-2 text-sm font-semibold text-[var(--accent-ink)] ring-1 ring-[var(--accent)]/40">

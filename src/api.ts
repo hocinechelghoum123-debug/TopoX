@@ -148,6 +148,8 @@ export const api = {
           audioDurationSecs: n.audioDurationSecs,
           createdAt: n.createdAt, updatedAt: n.updatedAt,
         })),
+      expenses: [...(db.expenses ?? [])].sort(
+        (a, b) => b.date.localeCompare(a.date) || b.id - a.id),
       settings: {
         coordDecimals: s.coordDecimals, angleUnit: s.angleUnit,
         language: s.language, prefs: s.prefs,
@@ -188,6 +190,9 @@ export const api = {
     client: string; clientId?: number | null; date: string;
     status: "active" | "done" | "paused";
     crs?: string | null; datum?: string | null; utmZone?: number | null;
+    deadline?: string | null; location?: string | null;
+    lat?: number | null; lon?: number | null;
+    progress?: number | null; budget?: number | null;
   }) {
     const db = store();
     const name = required(args.name, "اسم المشروع مطلوب");
@@ -202,7 +207,18 @@ export const api = {
       name, wilaya: args.wilaya.trim(), commune: args.commune.trim(),
       client: clientText, clientId, date: args.date, status: args.status,
       crs: args.crs ?? null, datum: args.datum ?? null,
-      utmZone: args.utmZone ?? null, updatedAt: nowIso(),
+      utmZone: args.utmZone ?? null,
+      deadline: args.deadline?.trim() ? args.deadline.trim() : null,
+      location: args.location?.trim() ? args.location.trim().slice(0, 300) : null,
+      lat: typeof args.lat === "number" && Number.isFinite(args.lat)
+        && args.lat >= -90 && args.lat <= 90 ? args.lat : null,
+      lon: typeof args.lon === "number" && Number.isFinite(args.lon)
+        && args.lon >= -180 && args.lon <= 180 ? args.lon : null,
+      progress: typeof args.progress === "number" && Number.isFinite(args.progress)
+        ? Math.min(100, Math.max(0, Math.round(args.progress))) : null,
+      budget: typeof args.budget === "number" && Number.isFinite(args.budget)
+        && args.budget > 0 ? args.budget : null,
+      updatedAt: nowIso(),
     };
     let id = args.id ?? 0;
     if (args.id) {
@@ -233,6 +249,7 @@ export const api = {
     db.attachments = db.attachments.filter((a) => a.projectId !== args.id);
     db.projectEvents = db.projectEvents.filter((e) => e.projectId !== args.id);
     db.points = db.points.filter((p) => p.projectId !== args.id);
+    db.expenses = (db.expenses ?? []).filter((e) => e.projectId !== args.id);
     for (const rows of [db.notes, db.tasks, db.jobs, db.calculations, db.siteNotes]) {
       for (const r of rows) if (r.projectId === args.id) r.projectId = null;
     }
@@ -634,6 +651,7 @@ export const api = {
   async saveClient(args: {
     id: number | null; name: string; phone: string; email: string;
     company: string; wilaya: string; commune: string; notes: string;
+    address?: string;
   }) {
     const db = store();
     const values = {
@@ -641,6 +659,7 @@ export const api = {
       phone: args.phone.trim(), email: args.email.trim(),
       company: args.company.trim(), wilaya: args.wilaya.trim(),
       commune: args.commune.trim(), notes: args.notes.trim(),
+      address: (args.address ?? "").trim().slice(0, 300),
       updatedAt: nowIso(),
     };
     let id = args.id ?? 0;
@@ -664,6 +683,47 @@ export const api = {
       if (p.clientId === args.id) p.clientId = null;
     }
     db.clients = db.clients.filter((c) => c.id !== args.id);
+    saveStore();
+    return { ok: true as const };
+  },
+
+  async saveExpense(args: {
+    id: number | null; projectId: number; label: string;
+    category: string; amount: number; date: string; notes?: string;
+  }) {
+    const db = store();
+    if (!db.projects.some((p) => p.id === args.projectId)) {
+      throw new Error("المشروع غير موجود.");
+    }
+    if (!Number.isFinite(args.amount) || args.amount <= 0) {
+      throw new Error("مبلغ المصروف يجب أن يكون أكبر من صفر.");
+    }
+    if (!Array.isArray(db.expenses)) db.expenses = [];
+    const values = {
+      projectId: args.projectId,
+      label: required(args.label, "وصف المصروف مطلوب"),
+      category: ["transport", "equipment", "labour", "materials", "office", "other"]
+        .includes(args.category) ? args.category : "other",
+      amount: Math.round(args.amount * 100) / 100,
+      date: args.date,
+      notes: (args.notes ?? "").trim().slice(0, 500),
+    };
+    let id = args.id ?? 0;
+    if (args.id) {
+      const row = db.expenses.find((e) => e.id === args.id);
+      if (row) Object.assign(row, values);
+    } else {
+      id = nextId(db, "expenses");
+      db.expenses.push({ id, ...values, createdAt: nowIso() });
+      logProjectEvent(db, args.projectId, "expense-added", values.label);
+    }
+    saveStore();
+    return { id };
+  },
+
+  async deleteExpense(args: { id: number }) {
+    const db = store();
+    db.expenses = (db.expenses ?? []).filter((e) => e.id !== args.id);
     saveStore();
     return { ok: true as const };
   },
@@ -1001,6 +1061,7 @@ export const api = {
       id: idOf(r), name: str(r.name, "عميل"), phone: str(r.phone),
       email: str(r.email), company: str(r.company), wilaya: str(r.wilaya),
       commune: str(r.commune), notes: str(r.notes),
+      address: str(r.address),
       isExample: bool(r.isExample),
       createdAt: date(r.createdAt), updatedAt: date(r.updatedAt ?? r.createdAt),
     }));
@@ -1015,6 +1076,13 @@ export const api = {
       crs: typeof r.crs === "string" ? r.crs : null,
       datum: typeof r.datum === "string" ? r.datum : null,
       utmZone: typeof r.utmZone === "number" ? Math.round(r.utmZone) : null,
+      deadline: typeof r.deadline === "string" && r.deadline ? r.deadline : null,
+      location: typeof r.location === "string" && r.location ? r.location : null,
+      lat: typeof r.lat === "number" && r.lat >= -90 && r.lat <= 90 ? r.lat : null,
+      lon: typeof r.lon === "number" && r.lon >= -180 && r.lon <= 180 ? r.lon : null,
+      progress: typeof r.progress === "number"
+        ? Math.min(100, Math.max(0, Math.round(r.progress))) : null,
+      budget: typeof r.budget === "number" && r.budget > 0 ? r.budget : null,
       isExample: bool(r.isExample),
       createdAt: date(r.createdAt), updatedAt: date(r.updatedAt ?? r.createdAt),
     }));
@@ -1120,6 +1188,14 @@ export const api = {
         ? Math.round(r.audioDurationSecs) : null,
       createdAt: date(r.createdAt), updatedAt: date(r.updatedAt ?? r.createdAt),
     }));
+    db.expenses = rows("expenses")
+      .filter((r) => projectIds.has(r.projectId))
+      .map((r) => ({
+        id: idOf(r), projectId: num(r.projectId),
+        label: str(r.label, "مصروف"), category: str(r.category, "other"),
+        amount: Math.max(0, num(r.amount)), date: str(r.date),
+        notes: str(r.notes), createdAt: date(r.createdAt),
+      }));
     db.attachments = [];
     db.projectEvents = rows("projectEvents")
       .filter((r) => projectIds.has(r.projectId))

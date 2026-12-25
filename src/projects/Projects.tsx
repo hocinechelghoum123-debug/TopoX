@@ -16,6 +16,11 @@ import { BenchmarksPanel, SiteNotesPanel } from "../field/FieldPanels";
 import { PointsImportPanel } from "../field/PointsTransfer";
 import { formatPointText, pointsToKml, type PointOrder } from "../field/fieldTools";
 import { L, useTri } from "../field/tri";
+import {
+  ExpensesPanel, ProgressBar, ProjectManagePanel, ProjectReportPanel,
+  deadlineLabel,
+} from "./ProjectPanels";
+import { effectiveProgress } from "./projectLogic";
 
 const EVENT_LABELS: Record<string, string> = {
   created: "أُنشئ المشروع",
@@ -27,6 +32,7 @@ const EVENT_LABELS: Record<string, string> = {
   "attachment-added": "أُضيف مرفق",
   "attachment-deleted": "حُذف مرفق",
   "benchmark-added": "أُضيفت نقطة ارتكاز",
+  "expense-added": "أُضيف مصروف",
 };
 
 export function StatusBadge({ status }: { status: Project["status"] }) {
@@ -43,6 +49,8 @@ export function ProjectCard({ project, state, onOpen }: { project: Project; stat
   const { t, lang } = useT();
   const pointCount = state.points.filter((pt) => pt.projectId === project.id).length;
   const place = [project.commune, project.wilaya].filter(Boolean).join(t("، "));
+  const progress = effectiveProgress(project);
+  const dl = deadlineLabel(project, lang);
   return (
     <button
       type="button"
@@ -65,7 +73,21 @@ export function ProjectCard({ project, state, onOpen }: { project: Project; stat
         {(project.crs || project.utmZone) && (
           <span className="num">{project.crs ?? `UTM ${project.utmZone}N`}{project.datum ? ` · ${project.datum}` : ""}</span>
         )}
+        {dl && (
+          <span className={dl.tone === "red"
+            ? "font-bold text-red-700 dark:text-red-300"
+            : dl.tone === "amber"
+              ? "font-bold text-amber-700 dark:text-amber-300" : ""}>
+            {dl.text}
+          </span>
+        )}
       </span>
+      {(progress > 0 || project.deadline) && (
+        <span className="mt-2.5 flex items-center gap-2.5">
+          <span className="min-w-0 flex-1"><ProgressBar value={progress} /></span>
+          <span className="num shrink-0 text-sm font-bold">{progress}%</span>
+        </span>
+      )}
     </button>
   );
 }
@@ -79,6 +101,7 @@ export function ProjectForm({
   onSaved: (id: number) => void;
 }) {
   const { t } = useT();
+  const t3 = useTri();
   const invalidate = useInvalidate();
   const [name, setName] = useState(project?.name ?? "");
   const [wilaya, setWilaya] = useState(project?.wilaya ?? t("المدية"));
@@ -91,6 +114,12 @@ export function ProjectForm({
   const [crs, setCrs] = useState(project?.crs ?? "");
   const [datum, setDatum] = useState(project?.datum ?? "");
   const [utmZone, setUtmZone] = useState(project?.utmZone ? String(project.utmZone) : "");
+  const [deadline, setDeadline] = useState(project?.deadline ?? "");
+  const [location, setLocation] = useState(project?.location ?? "");
+  const [lat, setLat] = useState(project?.lat != null ? String(project.lat) : "");
+  const [lon, setLon] = useState(project?.lon != null ? String(project.lon) : "");
+  const [progress, setProgress] = useState(project?.progress != null ? String(project.progress) : "");
+  const [budget, setBudget] = useState(project?.budget != null ? String(project.budget) : "");
   const [error, setError] = useState("");
   const save = useMutation({
     mutationFn: () => api.saveProject({
@@ -100,12 +129,34 @@ export function ProjectForm({
       date, status,
       crs: crs.trim() || null, datum: datum.trim() || null,
       utmZone: utmZone.trim() ? Math.round(parseNum(utmZone)) : null,
+      deadline: deadline || null,
+      location: location.trim() || null,
+      lat: lat.trim() ? parseNum(lat) : null,
+      lon: lon.trim() ? parseNum(lon) : null,
+      progress: progress.trim() ? parseNum(progress) : null,
+      budget: budget.trim() ? parseNum(budget) : null,
     }),
     onSuccess: ({ id }) => { invalidate(); onSaved(id); },
     onError: () => setError(t("تعذّر الحفظ، حاول مرة أخرى.")),
   });
   const submit = () => {
     if (!name.trim()) { setError(t("اسم المشروع مطلوب.")); return; }
+    if ((lat.trim() && !lon.trim()) || (!lat.trim() && lon.trim())
+      || (lat.trim() && (parseNum(lat) < -90 || parseNum(lat) > 90))
+      || (lon.trim() && (parseNum(lon) < -180 || parseNum(lon) > 180))) {
+      setError(t3(L(
+        "الإحداثيات الجغرافية: أدخل خط العرض (-90..90) وخط الطول (-180..180) معاً أو اتركهما فارغين.",
+        "Coordonnées : latitude (-90..90) et longitude (-180..180) ensemble, ou laissez vide.",
+        "Coordinates: enter latitude (-90..90) and longitude (-180..180) together, or leave both empty.")));
+      return;
+    }
+    if (budget.trim() && !(parseNum(budget) > 0)) {
+      setError(t3(L(
+        "المبلغ المتفق عليه يجب أن يكون أكبر من صفر أو فارغاً.",
+        "Le montant convenu doit être supérieur à zéro ou vide.",
+        "Agreed amount must be greater than zero or empty.")));
+      return;
+    }
     setError("");
     save.mutate();
   };
@@ -167,6 +218,28 @@ export function ProjectForm({
               <option value="paused">{t("متوقف مؤقتاً")}</option>
               <option value="done">{t("منتهٍ")}</option>
             </select>
+          </Field>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={t3(L("أجل التسليم", "Échéance de livraison", "Deadline"))}>
+            <input type="date" aria-label={t3(L("أجل تسليم المشروع", "Échéance du projet", "Project deadline"))} value={deadline} onChange={(e) => setDeadline(e.target.value)} className={`${inputClass} num`} />
+          </Field>
+          <Field label={t3(L("المبلغ المتفق عليه (دج)", "Montant convenu (DA)", "Agreed amount (DA)"))}>
+            <input inputMode="decimal" dir="ltr" aria-label={t3(L("المبلغ المتفق عليه", "Montant convenu", "Agreed amount"))} value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="50000" className={numInputClass} />
+          </Field>
+        </div>
+        <Field label={t3(L("الموقع بالتفصيل", "Lieu détaillé", "Detailed location"))}>
+          <input aria-label={t3(L("موقع المشروع بالتفصيل", "Lieu détaillé du projet", "Detailed project location"))} value={location} onChange={(e) => setLocation(e.target.value)} placeholder={t3(L("مثال: حي الجامعة، قرب الطريق الوطني 1", "Ex. : cité universitaire, près de la RN1", "E.g. university district, near RN1"))} className={inputClass} />
+        </Field>
+        <div className="grid grid-cols-3 gap-3">
+          <Field label={t3(L("خط العرض", "Latitude", "Latitude"))}>
+            <input inputMode="decimal" dir="ltr" aria-label={t3(L("خط عرض المشروع", "Latitude du projet", "Project latitude"))} value={lat} onChange={(e) => setLat(e.target.value)} placeholder="36.264" className={numInputClass} />
+          </Field>
+          <Field label={t3(L("خط الطول", "Longitude", "Longitude"))}>
+            <input inputMode="decimal" dir="ltr" aria-label={t3(L("خط طول المشروع", "Longitude du projet", "Project longitude"))} value={lon} onChange={(e) => setLon(e.target.value)} placeholder="2.753" className={numInputClass} />
+          </Field>
+          <Field label={t3(L("التقدم %", "Avancement %", "Progress %"))}>
+            <input inputMode="numeric" dir="ltr" aria-label={t3(L("نسبة تقدم المشروع", "Avancement du projet", "Project progress"))} value={progress} onChange={(e) => setProgress(e.target.value)} placeholder="0" className={numInputClass} />
           </Field>
         </div>
         <ErrorText>{error}</ErrorText>
@@ -263,7 +336,7 @@ export function ProjectDetail({ state, id, go }: { state: State; id: number; go:
   if (!project) {
     return (
       <div className="pt-2">
-        <ScreenHeader title={t("المشروع")} onBack={() => go({ kind: "home" })} />
+        <ScreenHeader title={t("المشروع")} onBack={() => go({ kind: "projects" })} />
         <EmptyState title={t("المشروع غير موجود")} body={t("ربما حُذف. عد إلى قائمة المشاريع.")} actionLabel={t("المشاريع")} onAction={() => go({ kind: "home" })} />
       </div>
     );
@@ -297,7 +370,7 @@ export function ProjectDetail({ state, id, go }: { state: State; id: number; go:
       <ScreenHeader
         title={project.name}
         subtitle={[place, project.client && t(`الزبون: ${project.client}`), project.date && formatDate(lang, project.date), project.crs, project.datum, project.utmZone ? `UTM ${project.utmZone}N` : null].filter(Boolean).join(" • ")}
-        onBack={() => go({ kind: "home" })}
+        onBack={() => go({ kind: "projects" })}
         action={
           <button
             type="button"
@@ -325,6 +398,8 @@ export function ProjectDetail({ state, id, go }: { state: State; id: number; go:
             </button>
           )}
         </div>
+
+        <ProjectManagePanel state={state} project={project} />
 
         <Card>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -619,6 +694,10 @@ export function ProjectDetail({ state, id, go }: { state: State; id: number; go:
             </div>
           )}
         </Card>
+
+        <ExpensesPanel state={state} project={project} />
+
+        <ProjectReportPanel state={state} project={project} />
 
         <Card>
           <h2 className="mb-2 flex items-center gap-2 text-lg font-bold">

@@ -50,6 +50,7 @@ export function downloadBackup(state: State, prefs: Prefs): void {
     sketches: state.sketches,
     benchmarks: state.benchmarks ?? [],
     siteNotes: state.siteNotes ?? [],
+    expenses: state.expenses ?? [],
   };
   downloadText(
     `topox-backup-${todayStr()}.json`,

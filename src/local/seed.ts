@@ -159,6 +159,7 @@ export function seedStore(): Store {
     }],
     benchmarks: [],
     siteNotes: [],
+    expenses: [],
     settings: {
       coordDecimals: 3, angleUnit: "dms", language: "ar",
       prefs: {}, lastBackupAt: null,
@@ -172,7 +173,7 @@ export function seedStore(): Store {
       projects: 2, clients: 1, attachments: 1, projectEvents: 1,
       points: 5, notes: 2, tasks: 3, calculations: calculations.length + 1,
       jobs: 2, quantityItems: 3, equipment: 5, library: 3,
-      sketches: 2, benchmarks: 1, siteNotes: 1,
+      sketches: 2, benchmarks: 1, siteNotes: 1, expenses: 1,
     },
   };
 }

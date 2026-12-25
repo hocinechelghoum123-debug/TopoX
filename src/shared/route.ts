@@ -2,6 +2,7 @@ import type { CalcType } from "../calculators/types";
 
 export type Route =
   | { kind: "home" }
+  | { kind: "projects" }
   | { kind: "project"; id: number }
   | { kind: "calculators" }
   | { kind: "calculator"; type: CalcType }

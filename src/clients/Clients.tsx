@@ -14,6 +14,7 @@ import { SurveyGlyph } from "../HomeArt";
 import { FIELDS, useInvalidate } from "../shared/state";
 import type { Route } from "../shared/route";
 import { ProjectCard } from "../projects/Projects";
+import { L, useTri } from "../field/tri";
 
 export function ClientForm({
   client, onClose, onSaved,
@@ -23,6 +24,7 @@ export function ClientForm({
   onSaved?: (id: number) => void;
 }) {
   const { t } = useT();
+  const t3 = useTri();
   const invalidate = useInvalidate();
   const [name, setName] = useState(client?.name ?? "");
   const [phone, setPhone] = useState(client?.phone ?? "");
@@ -31,12 +33,14 @@ export function ClientForm({
   const [wilaya, setWilaya] = useState(client?.wilaya ?? "");
   const [commune, setCommune] = useState(client?.commune ?? "");
   const [notes, setNotes] = useState(client?.notes ?? "");
+  const [address, setAddress] = useState(client?.address ?? "");
   const [error, setError] = useState("");
   const save = useMutation({
     mutationFn: () => api.saveClient({
       id: client?.id ?? null, name: name.trim(), phone: phone.trim(),
       email: email.trim(), company: company.trim(),
       wilaya: wilaya.trim(), commune: commune.trim(), notes: notes.trim(),
+      address: address.trim(),
     }),
     onSuccess: ({ id }) => { invalidate(); onSaved?.(id); onClose(); },
     onError: () => setError(t("تعذّر الحفظ، حاول مرة أخرى.")),
@@ -78,6 +82,9 @@ export function ClientForm({
             <input {...FIELDS.saveClient.commune} aria-label={t("بلدية العميل")} value={commune} onChange={(e) => setCommune(e.target.value)} className={inputClass} />
           </Field>
         </div>
+        <Field label={t3(L("العنوان", "Adresse", "Address"))}>
+          <input aria-label={t3(L("عنوان العميل", "Adresse du client", "Client address"))} value={address} onChange={(e) => setAddress(e.target.value)} className={inputClass} />
+        </Field>
         <Field label={t("ملاحظات")}>
           <textarea {...FIELDS.saveClient.notes} aria-label={t("ملاحظات العميل")} value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className={inputClass} />
         </Field>
@@ -168,6 +175,7 @@ export function ClientsScreen({ state, go }: { state: State; go: (r: Route) => v
 
 export function ClientDetail({ state, id, go }: { state: State; id: number; go: (r: Route) => void }) {
   const { t, lang } = useT();
+  const t3 = useTri();
   const invalidate = useInvalidate();
   const [editing, setEditing] = useState(false);
   const client = state.clients.find((c) => c.id === id);
@@ -196,11 +204,18 @@ export function ClientDetail({ state, id, go }: { state: State; id: number; go: 
     .filter((i) => jobIds.has(i.jobId))
     .reduce((sum, i) => sum + i.qty * i.unitPrice, 0);
   const place = [client.commune, client.wilaya].filter(Boolean).join(t("، "));
+  const expensesTotal = (state.expenses ?? [])
+    .filter((e) => projectIds.has(e.projectId))
+    .reduce((sum, e) => sum + e.amount, 0);
+  const agreedTotal = projects.reduce(
+    (sum, p) => sum + (p.budget && p.budget > 0 ? p.budget : 0), 0);
   const totals: [string, string][] = [
     [t("المشاريع"), num(projects.length)],
     [t("النقاط"), num(pointCount)],
     [t("التقارير"), num(reportCount)],
     [t("مجموع الكميات"), fmtDA(quantitiesTotal, lang)],
+    [t3(L("المبالغ المتفق عليها", "Montants convenus", "Agreed amounts")), fmtDA(agreedTotal, lang)],
+    [t3(L("مجموع المصاريف", "Total des dépenses", "Total expenses")), fmtDA(expensesTotal, lang)],
   ];
   return (
     <div className="pt-2">
@@ -242,6 +257,11 @@ export function ClientDetail({ state, id, go }: { state: State; id: number; go: 
               <p className="text-sm text-[var(--dim)]">{t("لا هاتف ولا بريد بعد — أضفهما من التعديل.")}</p>
             )}
           </div>
+          {client.address && (
+            <p className="mt-3 flex items-center gap-1.5 text-sm text-[var(--dim)]">
+              <MapPin size={15} aria-hidden />{client.address}
+            </p>
+          )}
           {client.notes && (
             <p className="mt-3 whitespace-pre-wrap rounded-xl bg-[var(--surface-alt)] p-3 text-sm leading-relaxed ring-1 ring-[var(--border)]">
               {client.notes}

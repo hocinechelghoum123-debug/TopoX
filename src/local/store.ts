@@ -15,12 +15,26 @@ export interface ProjectRow {
   client: string; clientId: number | null; date: string;
   status: "active" | "done" | "paused";
   crs: string | null; datum: string | null; utmZone: number | null;
+  /** Management fields (project/client module); optional so stores
+   *  and backups written before they existed stay valid. */
+  deadline?: string | null;
+  location?: string | null;
+  lat?: number | null;
+  lon?: number | null;
+  progress?: number | null;
+  budget?: number | null;
   isExample: boolean; createdAt: string; updatedAt: string;
 }
 export interface ClientRow {
   id: number; name: string; phone: string; email: string;
   company: string; wilaya: string; commune: string; notes: string;
+  address?: string;
   isExample: boolean; createdAt: string; updatedAt: string;
+}
+export interface ExpenseRow {
+  id: number; projectId: number; label: string;
+  category: string; amount: number; date: string; notes: string;
+  createdAt: string;
 }
 export interface AttachmentRow {
   id: number; projectId: number; name: string; mimeType: string;
@@ -128,6 +142,7 @@ export interface Store {
   sketches: SketchRow[];
   benchmarks: BenchmarkRow[];
   siteNotes: SiteNoteRow[];
+  expenses: ExpenseRow[];
   settings: SettingsRow;
   nextId: Record<string, number>;
 }
@@ -148,6 +163,8 @@ export function loadStore(seed: () => Store): Store {
     if (raw) {
       const parsed = JSON.parse(raw) as Store;
       if (parsed && parsed.version === 1 && parsed.settings) {
+        // Older stores predate the expenses collection.
+        if (!Array.isArray(parsed.expenses)) parsed.expenses = [];
         cache = parsed;
         return cache;
       }
@@ -193,6 +210,7 @@ export function resyncIds(store: Store): void {
     ["quantityItems", store.quantityItems], ["equipment", store.equipment],
     ["library", store.library], ["sketches", store.sketches],
     ["benchmarks", store.benchmarks], ["siteNotes", store.siteNotes],
+    ["expenses", store.expenses ?? []],
   ];
   for (const [name, rows] of collections) {
     const max = rows.reduce((m, r) => Math.max(m, r.id), 0);

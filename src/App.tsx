@@ -52,6 +52,8 @@ const PlanFilesScreen = lazy(() =>
 // behaviour is unchanged while first load on weak connections shrinks.
 const ProjectDetail = lazy(() =>
   import("./projects/Projects").then((m) => ({ default: m.ProjectDetail })));
+const ProjectsScreen = lazy(() =>
+  import("./projects/ProjectsScreen").then((m) => ({ default: m.ProjectsScreen })));
 const NotesScreen = lazy(() =>
   import("./notes/Notes").then((m) => ({ default: m.NotesScreen })));
 const QuantitiesScreen = lazy(() =>
@@ -273,6 +275,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
         <Suspense fallback={<ScreenFallback />}>
         <div key={route.kind} className={dxfFull ? undefined : "screen-enter"}>
         {route.kind === "home" && <Home state={state} go={go} onChangeLang={onChangeLang} />}
+        {route.kind === "projects" && <ProjectsScreen state={state} go={go} />}
         {route.kind === "project" && (
           <ProjectDetail state={state} id={route.id} go={go} />
         )}
