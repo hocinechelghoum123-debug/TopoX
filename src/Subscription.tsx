@@ -17,14 +17,24 @@ import { SubscriptionArt, SurveyGlyph } from "./HomeArt";
 
 export { PreviewBar, SubscriptionBanner, statusLabel } from "./shared/SubscriptionBits";
 
-const COMPARISON: { label: string; free: string | boolean; pro: string | boolean }[] = [
-  { label: "الحاسبات الطبوغرافية (14 حاسبة)", free: true, pro: true },
-  { label: "المشاريع والنقاط", free: "مشروع واحد", pro: "غير محدودة" },
-  { label: "قراءة DXF واستخراج النقاط", free: false, pro: true },
-  { label: "تصدير التقارير", free: false, pro: true },
-  { label: "النسخ الاحتياطي JSON", free: false, pro: true },
-  { label: "المفكرة والمهام والمعدات", free: true, pro: true },
-  { label: "الرسم السريع والمكتبة", free: true, pro: true },
+type Tier = "free" | "pro" | "business";
+const COMPARISON: { label: string; free: string | boolean; pro: string | boolean; business: string | boolean }[] = [
+  { label: "الحاسبات الأساسية", free: true, pro: true, business: true },
+  { label: "الحاسبات المتقدمة و33 أداة", free: false, pro: true, business: true },
+  { label: "المشاريع والنقاط", free: "مشروع واحد", pro: "غير محدودة", business: "غير محدودة" },
+  { label: "تخزين النقاط الأساسي", free: true, pro: true, business: true },
+  { label: "تقارير PDF أساسية", free: true, pro: true, business: true },
+  { label: "تقارير PDF احترافية", free: false, pro: true, business: true },
+  { label: "تصدير Excel", free: false, pro: true, business: true },
+  { label: "قراءة وتحرير DWG/DXF", free: false, pro: true, business: true },
+  { label: "GPS وأدوات ميدانية متقدمة", free: "أساسي", pro: true, business: true },
+  { label: "نسخ احتياطي ومزامنة سحابية", free: "محلي فقط", pro: true, business: true },
+  { label: "إدارة مشاريع متقدمة", free: false, pro: true, business: true },
+  { label: "أعضاء فريق متعددون", free: false, pro: false, business: true },
+  { label: "هوية الشركة على التقارير", free: false, pro: false, business: true },
+  { label: "مشاريع مشتركة وتعاون الفريق", free: false, pro: false, business: true },
+  { label: "تقارير شركة مركزية", free: false, pro: false, business: true },
+  { label: "المفكرة والمهام والمعدات", free: true, pro: true, business: true },
 ];
 
 function Cell({ value }: { value: string | boolean }) {
@@ -60,6 +70,7 @@ export function SubscriptionScreen({
   const [plan, setPlan] = useState<"monthly" | "yearly">(
     sub.plan === "monthly" ? "monthly" : "yearly",
   );
+  const [tier, setTier] = useState<Tier>("pro");
   const [payMessage, setPayMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -84,7 +95,7 @@ export function SubscriptionScreen({
   const busy = startTrial.isPending || demoPro.isPending || cancelDemo.isPending
     || resetDemo.isPending || simulate.isPending || setPreview.isPending;
 
-  const planPrice = plan === "monthly" ? 500 : 4000;
+  const planPrice = tier === "free" ? 0 : tier === "business" ? (plan === "monthly" ? 1500 : 12000) : plan === "monthly" ? 500 : 4000;
   const trialProgress = sub.status === "trial" && sub.daysLeft !== null
     ? Math.round(((7 - sub.daysLeft) / 7) * 100)
     : sub.status === "expired" ? 100 : 0;
@@ -97,6 +108,11 @@ export function SubscriptionScreen({
         onBack={onBack}
       />
       <div className="space-y-4">
+        <p role="note" className="flex items-start gap-2 rounded-[var(--radius)] border-2 border-dashed border-[var(--accent)]/70 bg-[var(--accent)]/10 p-4">
+          <FlaskConical size={22} aria-hidden className="mt-0.5 shrink-0 text-[var(--accent-ink)]" />
+          <span><strong className="block">{t("محاكاة فقط — الدفع غير مفعّل")}</strong>
+          <span className="text-sm leading-relaxed">{t("هذه الشاشة لمعاينة الخطط والأسعار التجريبية. لا يُخصم أي مبلغ، ولا يُفعَّل أي اشتراك حقيقي قبل موافقتك وبناء خادم التحقق.")}</span></span>
+        </p>
         {lockedNotice && locked && (
           <p role="status" className="flex items-start gap-2 rounded-[var(--radius)] bg-[var(--accent)]/15 p-4 font-semibold text-[var(--accent-ink)] ring-1 ring-[var(--accent)]/50">
             <Lock size={20} aria-hidden className="mt-1 shrink-0" />
@@ -224,18 +240,20 @@ export function SubscriptionScreen({
 
         {/* Free vs Pro */}
         <Card>
-          <h2 className="mb-3 text-lg font-bold">{t("المجاني مقابل Pro")}</h2>
-          <div className="grid grid-cols-[1fr_4.5rem_4.5rem] items-center gap-x-2 border-b border-[var(--border)] pb-2 text-sm font-bold text-[var(--dim)]">
+          <h2 className="mb-3 text-lg font-bold">{t("مقارنة الخطط الثلاث")}</h2>
+          <div className="grid grid-cols-[1fr_3.4rem_3.4rem_4.2rem] items-center gap-x-2 border-b border-[var(--border)] pb-2 text-sm font-bold text-[var(--dim)]">
             <span>{t("الميزة")}</span>
             <span className="text-center">{t("مجاني")}</span>
             <span className="text-center text-[var(--accent-ink)]">Pro</span>
+            <span className="text-center">Business</span>
           </div>
           <ul className="divide-y divide-[var(--border)]">
             {COMPARISON.map((row) => (
-              <li key={row.label} className="grid grid-cols-[1fr_4.5rem_4.5rem] items-center gap-x-2 py-2.5">
+              <li key={row.label} className="grid grid-cols-[1fr_3.4rem_3.4rem_4.2rem] items-center gap-x-2 py-2.5">
                 <span className="font-semibold leading-snug">{t(row.label)}</span>
                 <Cell value={row.free} />
                 <Cell value={row.pro} />
+                <Cell value={row.business} />
               </li>
             ))}
           </ul>
@@ -246,7 +264,23 @@ export function SubscriptionScreen({
 
         {/* Plans */}
         <section>
-          <h2 className="mb-2 text-lg font-bold">{t("خطط Pro")}</h2>
+          <h2 className="mb-2 text-lg font-bold">{t("مقارنة الخطط الثلاث")}</h2>
+          <p className="mb-3 text-sm text-[var(--dim)]">{t("اختر خطة لمعاينة سعرها التجريبي")} — {t("سعر اختبار مقترح")}</p>
+          <div className="mb-3 grid gap-3 sm:grid-cols-3" role="group" aria-label={t("مقارنة الخطط الثلاث")}>
+            {([
+              ["free", t("مجاني"), t("للمسّاح الفردي الذي يبدأ"), 0, t("مجاناً دائماً")],
+              ["pro", "Pro", t("للمسّاح المحترف في الميدان"), plan === "monthly" ? 500 : 4000, t("الأنسب للمسّاح الفردي")],
+              ["business", "Business", t("للشركات والمكاتب والفرق"), plan === "monthly" ? 1500 : 12000, t("للفرق والشركات")],
+            ] as const).map(([id, name, desc, price, badge]) => (
+              <button key={id} type="button" aria-pressed={tier === id} onClick={() => setTier(id)}
+                className={`relative rounded-[var(--radius)] p-4 text-start shadow-sm ring-2 transition active:scale-[0.99] ${id === "pro" ? "bg-[var(--navy)] text-[var(--on-navy)]" : "bg-[var(--surface)]"} ${tier === id ? "ring-[var(--accent)]" : "ring-[var(--border)]"}`}>
+                <span className="mb-2 inline-block rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-xs font-bold text-[var(--on-accent)]">{badge}</span>
+                <span className="block text-xl font-bold">{name}</span>
+                <span className="mt-1 block text-sm opacity-80">{desc}</span>
+                <span className="num mt-2 block text-2xl font-bold">{fmtDA(price, lang)}<span className="text-sm font-semibold opacity-75"> / {plan === "monthly" ? t("شهر") : t("سنة")}{id === "business" ? ` · ${t("لكل مستخدم")}` : ""}</span></span>
+              </button>
+            ))}
+          </div>
           <div className="grid gap-3 sm:grid-cols-2" role="group" aria-label={t("خطط Pro")}>
             <button
               type="button"
@@ -311,6 +345,15 @@ export function SubscriptionScreen({
           <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
             {t("الدفع سيكون عبر Chargily Pay ببطاقتي CIB والذهبية، حتى يدفع المسّاح الجزائري ببطاقته المحلية. التفعيل قيد التحضير ويحتاج تسجيل النشاط وربط بوابة الدفع.")}
           </p>
+          <p className="mt-3 flex items-start gap-1.5 text-sm leading-relaxed text-[var(--dim)]">
+            <ShieldCheck size={17} aria-hidden className="mt-0.5 shrink-0 text-[var(--accent-ink)]" />
+            {t("الدفع على الويب عبر Chargily ببطاقتي CIB والذهبية، وفي تطبيق Android عبر Google Play Billing عند إطلاقه.")}
+          </p>
+          <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">{t("التحقق الآمن من الشراء يكون على الخادم دائماً، ولا تُفتح المزايا المدفوعة بعلم محلي في التطبيق وحده.")}</p>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => setPayMessage(t("عند التفعيل الحقيقي: الاستعادة والإلغاء من متجر Google Play أو حسابك على الويب، ويبقى الوصول حتى نهاية الفترة المدفوعة، ولا تُحذف بياناتك."))} className="rounded-xl px-3 py-2.5 font-bold ring-1 ring-[var(--border)] active:scale-[0.98]">{t("استعادة الاشتراك")} ({t("قريباً")})</button>
+            <button type="button" onClick={() => setPayMessage(t("عند التفعيل الحقيقي: الاستعادة والإلغاء من متجر Google Play أو حسابك على الويب، ويبقى الوصول حتى نهاية الفترة المدفوعة، ولا تُحذف بياناتك."))} className="rounded-xl px-3 py-2.5 font-bold ring-1 ring-[var(--border)] active:scale-[0.98]">{t("إلغاء الاشتراك")} ({t("قريباً")})</button>
+          </div>
           <div className="mt-3">
             <PrimaryButton
               onClick={() => setPayMessage(t("تفعيل الدفع الإلكتروني قيد التحضير — لم يتم خصم أي مبلغ. جرّب التجربة المجانية أو التفعيل التجريبي للمطور أسفله لمعاينة Pro."))}
