@@ -244,7 +244,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
     <div dir={dir} className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <main className={dxfFull
         ? "h-dvh w-full overflow-hidden"
-        : `mx-auto w-full max-w-3xl px-4 ${state.settings.subscription.previewMode ? "pb-safe-offset-64" : "pb-safe-offset-36"}`}>
+        : `mx-auto w-full max-w-3xl px-4 ${state.settings.subscription.previewMode ? "pb-safe-offset-64" : "pb-safe-offset-44"}`}>
         {!dxfFull && <OfflineBanner cachedAt={cachedAt} />}
         {!dxfFull && <UpdateBanner />}
         {route.kind === "home" && <PwaBanner />}
@@ -384,7 +384,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
       {/* No floating «+» on the DXF/DWG screen: it covered the export
           card (user screenshot). The bottom DWG tab already leads here. */}
       {prefs.floatingEnabled && route.kind !== "subscription" && route.kind !== "sketch" && route.kind !== "sketches" && route.kind !== "dxf" && (
-        <FloatingButton prefs={prefs} go={go} />
+        <FloatingButton prefs={prefs} go={go} hasPreviewBar={state.settings.subscription.previewMode} />
       )}
       {/* No main services bar inside the DWG reader (Hocine's request):
           the reader has its own tool bars, and the header back button

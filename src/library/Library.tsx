@@ -11,6 +11,7 @@ import { FIELDS, useInvalidate } from "../shared/state";
 import type { Route } from "../shared/route";
 import { formatBytes, guessLibraryFolder, prepareUpload } from "../shared/files";
 import { L, useTri } from "../field/tri";
+import { BidiText } from "../shared/BidiText";
 
 function LibraryForm({
   item, defaultFolder, onClose,
@@ -154,8 +155,8 @@ export function LibraryScreen({ state, go }: { state: State; go: (r: Route) => v
             <SurveyGlyph kind="dxf" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-lg font-bold leading-snug">{t("قراءة DXF / DWG")}</span>
-            <span className="block text-sm text-[var(--on-navy)]/75">{t("مخططات AutoCAD وCovadis — DWG يُحوَّل مباشرة")}</span>
+            <span className="block text-lg font-bold leading-snug"><BidiText text={t("قراءة DXF / DWG")} /></span>
+            <span className="block text-sm text-[var(--on-navy)]/75"><BidiText text={t("مخططات AutoCAD وCovadis — DWG يُحوَّل مباشرة")} /></span>
           </span>
           {proFeaturesLocked(state.settings.subscription) && (
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-2.5 py-1 text-xs font-bold text-[var(--on-accent)]">
@@ -174,14 +175,14 @@ export function LibraryScreen({ state, go }: { state: State; go: (r: Route) => v
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-lg font-bold leading-snug">
-              {t3(L("قارئ PDF وKML/KMZ", "Lecteur PDF et KML/KMZ", "PDF & KML/KMZ reader"))}
+              <BidiText text={t3(L("قارئ PDF وKML/KMZ", "Lecteur PDF et KML/KMZ", "PDF & KML/KMZ reader"))} />
             </span>
             <span className="block text-sm text-[var(--dim)]">
-              {t3(L(
+              <BidiText text={t3(L(
                 "مخططات PDF بدبابيس ملاحظات، ونقاط وخطوط ومضلعات KML على مخطط",
                 "Plans PDF avec épingles, points/lignes/polygones KML sur plan",
                 "PDF drawings with note pins, KML points/lines/polygons on a plan",
-              ))}
+              ))} />
             </span>
           </span>
           <FileText size={22} aria-hidden className="shrink-0 text-[var(--dim)]" />

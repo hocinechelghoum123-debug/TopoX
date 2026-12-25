@@ -10,6 +10,7 @@ import { SubscriptionBanner } from "../Subscription";
 import { ProjectCard, ProjectForm } from "../projects/Projects";
 import type { Route } from "../shared/route";
 import { OnlineBadge } from "../shared/offline";
+import { BidiText } from "../shared/BidiText";
 import { TopoxWordmark } from "../brand/Logo";
 
 function TrialBadge({ state, onOpen }: { state: State; onOpen: () => void }) {
@@ -109,8 +110,8 @@ function HelpSheet({ onClose, go }: { onClose: () => void; go: (r: Route) => voi
               <SurveyGlyph kind={row.icon} />
             </span>
             <span>
-              <span className="block font-bold leading-snug">{row.title}</span>
-              <span className="block text-sm leading-relaxed text-[var(--dim)]">{row.body}</span>
+              <span className="block font-bold leading-snug"><BidiText text={row.title} /></span>
+              <span className="block text-sm leading-relaxed text-[var(--dim)]"><BidiText text={row.body} /></span>
             </span>
           </button>
         ))}
@@ -308,7 +309,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-2 text-[17px] font-bold leading-snug">
-            {t("قراءة DXF / DWG")}
+            <BidiText text={t("قراءة DXF / DWG")} />
             {locked && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-2 py-0.5 text-xs font-bold text-[var(--on-accent)]">
                 <Lock size={12} aria-hidden /> Pro
@@ -316,7 +317,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
             )}
           </span>
           <span className="mt-0.5 block text-sm leading-relaxed text-[var(--on-navy)]/80">
-            {t("مخططات AutoCAD وCovadis — DWG يُحوَّل مباشرة")}
+            <BidiText text={t("مخططات AutoCAD وCovadis — DWG يُحوَّل مباشرة")} />
           </span>
         </span>
         <Upload size={24} aria-hidden className="shrink-0 text-[var(--accent)]" />
@@ -335,7 +336,8 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-[17px] font-bold leading-snug">
-            {t("العملاء")} <span className="num text-[var(--dim)]">· {state.clients.length}</span>
+            {t("العملاء")} <span className="text-[var(--dim)]">·</span>{" "}
+            <span className="num text-[var(--dim)]">{state.clients.length}</span>
           </span>
           <span className="mt-0.5 block text-sm leading-relaxed text-[var(--dim)]">
             {t("زبائنك ومشاريعهم في مكان واحد")}
@@ -427,10 +429,24 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
 }
 
 
-export function FloatingButton({ prefs, go }: { prefs: ReturnType<typeof mergePrefs>; go: (r: Route) => void }) {
+export function FloatingButton({
+  prefs, go, hasPreviewBar = false,
+}: {
+  prefs: ReturnType<typeof mergePrefs>;
+  go: (r: Route) => void;
+  hasPreviewBar?: boolean;
+}) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
   const size = prefs.floatingSize === "S" ? 48 : prefs.floatingSize === "L" ? 68 : 58;
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
   const actions: { label: string; icon: ReactNode; run: () => void }[] = [
     {
       label: t("مشروع جديد"), icon: <Plus size={21} aria-hidden />,
@@ -445,36 +461,53 @@ export function FloatingButton({ prefs, go }: { prefs: ReturnType<typeof mergePr
     { label: t("التقارير"), icon: <SurveyGlyph kind="report" className="h-9 w-9" />, run: () => go({ kind: "reports" }) },
     { label: t("العملاء"), icon: <SurveyGlyph kind="clients" className="h-9 w-9" />, run: () => go({ kind: "clients" }) },
   ];
+  // On mobile/tablet sit directly above the bottom dock (or PreviewBar when active)
+  // rather than floating up into the middle of cards. On lg+ screens the centered
+  // max-w-3xl column leaves >=128px empty side gutters, so place the button in the
+  // corner beside the dock with zero overlap on cards.
+  const posClass = hasPreviewBar
+    ? "bottom-safe-offset-48 end-3 lg:bottom-safe-offset-5 lg:end-5"
+    : "bottom-safe-offset-24 end-3 lg:bottom-safe-offset-5 lg:end-5";
   return (
-    <div className="no-print fixed bottom-safe-offset-32 end-4 z-30 flex flex-col items-end gap-2">
+    <>
       {open && (
-        <div className="flex flex-col gap-1.5 rounded-[22px] bg-[var(--surface)] p-2 shadow-[0_12px_36px_rgba(11,93,59,0.28)] ring-1 ring-[var(--border)]">
-          {actions.map((a) => (
-            <button
-              key={a.label}
-              type="button"
-              onClick={() => { setOpen(false); a.run(); }}
-              className="flex min-h-11 items-center gap-2.5 rounded-2xl px-3.5 font-bold text-[var(--text)] transition hover:bg-[var(--surface-alt)] active:scale-[0.97]"
-            >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--navy)] text-[var(--accent)]">
-                {a.icon}
-              </span>
-              {a.label}
-            </button>
-          ))}
-        </div>
+        <button
+          type="button"
+          aria-label={t("إغلاق")}
+          onClick={() => setOpen(false)}
+          className="no-print fixed inset-0 z-30 cursor-default bg-black/20"
+        />
       )}
-      <button
-        type="button"
-        aria-label={t("إجراءات سريعة")}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        style={{ width: size, height: size, opacity: prefs.floatingOpacity / 100 }}
-        className="flex items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)] shadow-[0_10px_28px_rgba(245,158,11,0.5)] ring-2 ring-white/60 transition active:scale-95"
-      >
-        {open ? <X size={26} aria-hidden /> : <Plus size={28} aria-hidden />}
-      </button>
-    </div>
+      <div className={`no-print fixed ${posClass} ${open ? "z-40" : "z-30"} flex flex-col items-end gap-2`}>
+        {open && (
+          <div className="flex flex-col gap-1.5 rounded-[22px] bg-[var(--surface)] p-2 shadow-[0_12px_36px_rgba(11,93,59,0.28)] ring-1 ring-[var(--border)]">
+            {actions.map((a) => (
+              <button
+                key={a.label}
+                type="button"
+                onClick={() => { setOpen(false); a.run(); }}
+                className="flex min-h-11 items-center gap-2.5 rounded-2xl px-3.5 font-bold text-[var(--text)] transition hover:bg-[var(--surface-alt)] active:scale-[0.97]"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--navy)] text-[var(--accent)]">
+                  {a.icon}
+                </span>
+                <BidiText text={a.label} />
+              </button>
+            ))}
+          </div>
+        )}
+        <button
+          type="button"
+          aria-label={t("إجراءات سريعة")}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          style={{ width: size, height: size, opacity: prefs.floatingOpacity / 100 }}
+          className="flex items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)] shadow-[0_10px_28px_rgba(245,158,11,0.5)] ring-2 ring-white/60 transition active:scale-95"
+        >
+          {open ? <X size={26} aria-hidden /> : <Plus size={28} aria-hidden />}
+        </button>
+      </div>
+    </>
   );
 }
 
