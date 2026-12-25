@@ -235,13 +235,20 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
     : route.kind === "search" ? "search"
     : "home";
 
+  // The DWG reader is a separate app inside the app (Hocine's
+  // request): edge-to-edge 100dvh/100vw, no shell padding, max-width,
+  // banners or bottom nav — only its own top bar and tool tabs.
+  const dxfFull = route.kind === "dxf" && !proFeaturesLocked(state.settings.subscription);
+
   return (
     <div dir={dir} className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
-      <main className={`mx-auto w-full max-w-3xl px-4 ${route.kind === "dxf" ? "pb-6" : state.settings.subscription.previewMode ? "pb-safe-offset-64" : "pb-safe-offset-36"}`}>
-        <OfflineBanner cachedAt={cachedAt} />
-        <UpdateBanner />
+      <main className={dxfFull
+        ? "h-dvh w-full overflow-hidden"
+        : `mx-auto w-full max-w-3xl px-4 ${state.settings.subscription.previewMode ? "pb-safe-offset-64" : "pb-safe-offset-36"}`}>
+        {!dxfFull && <OfflineBanner cachedAt={cachedAt} />}
+        {!dxfFull && <UpdateBanner />}
         {route.kind === "home" && <PwaBanner />}
-        {route.kind !== "notes" && (
+        {!dxfFull && route.kind !== "notes" && (
           <ReminderBanner state={state} onOpen={() => go({ kind: "notes" })} />
         )}
         <Suspense fallback={<ScreenFallback />}>
@@ -278,7 +285,6 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
           proFeaturesLocked(state.settings.subscription) ? (
             <SubscriptionScreen state={state} lockedNotice onBack={() => go({ kind: "home" })} />
           ) : (
-            <div className="pt-2">
               <DxfScreen
                 prefs={prefs}
                 projects={state.projects}
@@ -288,7 +294,6 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
                 onBack={() => go({ kind: "home" })}
                 onOpenProject={(id) => go({ kind: "project", id })}
               />
-            </div>
           )
         )}
         {route.kind === "subscription" && (
@@ -375,7 +380,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
         )}
         </Suspense>
       </main>
-      {route.kind !== "subscription" && <PreviewBar state={state} />}
+      {route.kind !== "subscription" && !dxfFull && <PreviewBar state={state} />}
       {/* No floating «+» on the DXF/DWG screen: it covered the export
           card (user screenshot). The bottom DWG tab already leads here. */}
       {prefs.floatingEnabled && route.kind !== "subscription" && route.kind !== "sketch" && route.kind !== "sketches" && route.kind !== "dxf" && (

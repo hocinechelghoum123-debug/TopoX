@@ -16,7 +16,7 @@ AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
   Circle, FlipHorizontal2, Minus, Move, PenTool, Pentagon,
   Plus, RotateCw, Scaling, Spline, Square, StickyNote, Waypoints,
   Star, MoreVertical, Palette, Mic, Image as ImageIcon, ArrowUpRight,
-  Cloud, Slash, Scissors, Expand, Slice, CornerUpRight, RefreshCw, List, Hash, Gauge, CircleDot, Diameter,
+  Cloud, Slash, Scissors, Expand, Slice, CornerUpRight, RefreshCw, List, Hash, Gauge, CircleDot, Diameter, ChevronRight,
   Radius, Baseline, AudioLines, FolderOpen, } from "lucide-react";
 import { api } from "../api";
 import { deleteBlob, getBlob, putBlob } from "../local/store";
@@ -47,7 +47,7 @@ import { ACI_COLORS, DxfCanvas, type DrawStats, type DxfView } from "./render";
 import { bytesToBase64 } from "../shared/base64";
 import {
   Card, ErrorText, Field, GhostButton, PrimaryButton, ResultRow,
-  ScreenHeader, inputClass,
+  inputClass,
 } from "../ui";
 import {
   coordinateReadout, parsePlanAnnotations, serializePlanAnnotations,
@@ -1925,7 +1925,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
   };
 
   const exportCard = (
-    <Card className={showDetails ? "" : "hidden"}>
+    <Card className={`${showDetails ? "" : "hidden"} order-2 mx-4 mt-4 shrink-0`}>
       <h2 className="mb-1 flex items-center gap-2 text-lg font-bold">
         <FileDown size={22} aria-hidden /> {t("تصدير DXF من مشروع")}
       </h2>
@@ -1970,14 +1970,39 @@ ${all.join(", ")}`, currentLayer)?.trim();
     </Card>
   );
 
+  // Separate-app layout: the reader owns the whole viewport
+  // (100dvh/100vw edge-to-edge, no app header/padding/bottom nav).
+  // File list gets its own slim top bar with a clear back to the main
+  // app; an open drawing is a full-screen canvas with only the
+  // reader's top bar + bottom tool tabs overlaying it.
   return (
-    <div>
-      <ScreenHeader
-        title={t("قراءة DXF / DWG")}
-        subtitle={t("فتح ملف DXF أو DWG من AutoCAD أو Covadis: يُحوَّل DWG إلى DXF مباشرة هنا، ثم معاينة المخطط والطبقات واستخراج النقاط")}
-        onBack={onBack}
-      />
-      <div className="space-y-4">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg)]">
+      {!drawing && (
+        <header
+          className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur"
+          style={{
+            paddingTop: "calc(env(safe-area-inset-top) + 10px)",
+            paddingBottom: 10,
+            paddingLeft: "calc(env(safe-area-inset-left) + 16px)",
+            paddingRight: "calc(env(safe-area-inset-right) + 16px)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label={t("رجوع")}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-sm ring-1 ring-[var(--border)] active:scale-95"
+          >
+            <ChevronRight size={22} aria-hidden className="ltr:rotate-180" />
+          </button>
+          <h1 className="min-w-0 flex-1 truncate text-xl font-bold leading-snug text-[var(--text)]">
+            {t("قراءة DXF / DWG")}
+          </h1>
+        </header>
+      )}
+      <div className={drawing
+        ? "flex min-h-0 flex-1 flex-col overflow-y-auto"
+        : "min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+24px)] pt-4"}>
         <label
           htmlFor="topox-cad-file"
           aria-label={t("اختر ملف DXF أو DWG")}
@@ -1994,7 +2019,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
             const file = e.dataTransfer.files[0];
             if (file) onPick(file);
           }}
-          className={`${!converting && !parsing && !(drawing && showDetails) ? "hidden" : "block"} cursor-pointer rounded-[var(--radius)] border-2 border-dashed p-6 text-center transition ${
+          className={`${!converting && !parsing && !(drawing && showDetails) ? "hidden" : "block"} ${drawing ? "order-2 mx-4 mt-4 shrink-0" : ""} cursor-pointer rounded-[var(--radius)] border-2 border-dashed p-6 text-center transition ${
             dragOver ? "border-[var(--accent)] bg-[var(--accent)]/10" : "border-[var(--border)] bg-[var(--surface)]"
           }`}
         >
@@ -2142,7 +2167,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
         )}
 
         {recentNotice && (
-          <p role="status" className="rounded-xl bg-[var(--accent)]/15 px-3 py-2 font-bold text-[var(--accent-ink)]">
+          <p role="status" className={`rounded-xl bg-[var(--accent)]/15 px-3 py-2 font-bold text-[var(--accent-ink)] ${drawing ? "order-2 mx-4 mt-4 shrink-0" : ""}`}>
             {recentNotice}
           </p>
         )}
@@ -2284,13 +2309,13 @@ ${all.join(", ")}`, currentLayer)?.trim();
         )}
 
 
-        <div ref={errorRef}>
+        <div ref={errorRef} className={drawing ? "order-2 mx-4 mt-4 shrink-0" : undefined}>
           <ErrorText>{error}</ErrorText>
         </div>
         {!drawing && !converting && !converted && exportCard}
 
         {converted && !converting && (
-          <Card className={`!p-4 ${drawing && !showDetails ? "hidden" : ""}`}>
+          <Card className={`!p-4 ${drawing && !showDetails ? "hidden" : ""} ${drawing ? "order-2 mx-4 mt-4 shrink-0" : ""}`}>
             <p className="flex flex-wrap items-center gap-2 font-bold">
               <span className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 py-1 text-sm text-[var(--on-accent)]">
                 <ArrowRightLeft size={15} aria-hidden /> {t("حُوّل من DWG")}
@@ -2323,7 +2348,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
         )}
 
         {drawing && (
-          <Card className={`!p-4 ${drawing && !showDetails ? "hidden" : ""}`}>
+          <Card className={`!p-4 ${drawing && !showDetails ? "hidden" : ""} ${drawing ? "order-2 mx-4 mt-4 shrink-0" : ""}`}>
             <p className="flex items-start gap-2 font-bold">
               <AlertTriangle size={22} aria-hidden className="mt-0.5 shrink-0 text-[var(--accent-ink)]" />
               <span>{t("تشخيص عرض الملف")}</span>
@@ -2401,9 +2426,17 @@ ${all.join(", ")}`, currentLayer)?.trim();
 
         {drawing && (
           <>
-            <Card className={`!p-0 overflow-hidden bg-black ${stageFullscreen ? "fixed inset-0 z-50 !rounded-none" : ""}`}>
-              {/* FastView-style top bar */}
-              <div className="relative flex items-center gap-1 bg-[#111] px-1.5 py-1.5 text-white">
+            <Card className={`relative order-1 !p-0 overflow-hidden bg-black !rounded-none !shadow-none !ring-0 ${stageFullscreen ? "fixed inset-0 z-50" : showDetails ? "h-dvh shrink-0" : "min-h-0 flex-1"}`}>
+              {/* FastView-style top bar, overlaying the full-screen canvas */}
+              <div
+                className="absolute inset-x-0 top-0 z-30 flex items-center gap-1 bg-[#111]/95 text-white backdrop-blur"
+                style={{
+                  paddingTop: "calc(env(safe-area-inset-top) + 6px)",
+                  paddingBottom: 6,
+                  paddingLeft: "calc(env(safe-area-inset-left) + 6px)",
+                  paddingRight: "calc(env(safe-area-inset-right) + 6px)",
+                }}
+              >
                 <button type="button" aria-label={t3(L("إغلاق الملف", "Fermer le fichier", "Close file"))}
                   onClick={() => { setDrawing(null); setStageFullscreen(false); escCad(); }}
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
@@ -2452,7 +2485,8 @@ ${all.join(", ")}`, currentLayer)?.trim();
                   <MoreVertical size={19} aria-hidden />
                 </button>
                 {overflowOpen && (
-                  <div role="menu" className="absolute end-2 top-14 z-40 w-64 rounded-2xl bg-[#1c1c1c] p-2 shadow-2xl ring-1 ring-white/15"
+                  <div role="menu" className="absolute end-2 z-40 w-64 rounded-2xl bg-[#1c1c1c] p-2 shadow-2xl ring-1 ring-white/15"
+                    style={{ top: "calc(env(safe-area-inset-top) + 56px)" }}
                     onPointerDown={(e) => e.stopPropagation()}>
                     {([
                       { label: L("وضع العرض: أسود/أبيض", "Mode d'affichage noir/blanc", "View Mode: black/white"), fn: () => setDarkCanvas((v) => !v) },
@@ -2481,13 +2515,14 @@ ${all.join(", ")}`, currentLayer)?.trim();
                 )}
               </div>
               {toolMsg && (
-                <p role="status" className="bg-[#0B5D3B] px-3 py-1.5 text-center text-sm font-bold text-white">{toolMsg}</p>
+                <p role="status" className="absolute inset-x-0 z-30 bg-[#0B5D3B]/95 px-3 py-1.5 text-center text-sm font-bold text-white"
+                  style={{ top: "calc(env(safe-area-inset-top) + 52px)" }}>{toolMsg}</p>
               )}
               {/* Mini-CAD stage: full-bleed grid canvas, right toolbar,
                   floating tool panels, zoom + scale bar overlays. */}
               <div
                 ref={previewRef}
-                className={`relative w-full touch-none overflow-hidden ${stageFullscreen ? "h-[calc(100dvh-150px)]" : "h-[calc(100dvh-230px)] min-h-[380px]"}`}
+                className="absolute inset-0 touch-none overflow-hidden"
                 style={{
                   touchAction: "none",
                   overscrollBehavior: "none",
@@ -2925,7 +2960,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
                       strokeDasharray={`${view.w / 90} ${view.w / 140}`} />
                   )}
                 </svg>
-                <div className="pointer-events-none absolute left-1/2 top-2 z-10 flex -translate-x-1/2 flex-col items-center rounded-full bg-[var(--navy)]/90 px-2 py-1 text-[var(--on-navy)]">
+                <div className="pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 flex-col items-center rounded-full bg-[var(--navy)]/90 px-2 py-1 text-[var(--on-navy)]" style={{ top: "calc(env(safe-area-inset-top) + 60px)" }}>
                   <ArrowUp size={16} aria-hidden />
                   <span className="text-xs font-bold">N</span>
                 </div>
@@ -2934,7 +2969,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
                   if (!lastPt) return null;
                   const mw = view.w / prefs.magnifierZoom;
                   return (
-                    <div className="pointer-events-none absolute bottom-16 left-2 z-10 h-28 w-28 overflow-hidden rounded-2xl shadow-lg ring-2 ring-[var(--accent)]">
+                    <div className="pointer-events-none absolute left-2 z-10 h-28 w-28 overflow-hidden rounded-2xl shadow-lg ring-2 ring-[var(--accent)]" style={{ bottom: "calc(env(safe-area-inset-bottom) + 120px)" }}>
                       <DxfCanvas
                         entities={shownEntities}
                         bboxes={bboxes}
@@ -2972,7 +3007,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
                 })()}
                 {/* ===== Mini-CAD chrome over the stage ===== */}
                 <div
-                  className="absolute left-2 top-2 z-20 flex max-w-[calc(100%-96px)] flex-wrap items-center gap-1.5"
+                  className="absolute z-20 flex max-w-[calc(100%-96px)] flex-wrap items-center gap-1.5" style={{ top: "calc(env(safe-area-inset-top) + 60px)", left: "calc(env(safe-area-inset-left) + 8px)" }}
                   onPointerDown={(e) => e.stopPropagation()}
                 >
                   <button type="button" role="tab" aria-selected={space === "model"}
@@ -3004,12 +3039,12 @@ ${all.join(", ")}`, currentLayer)?.trim();
                   )}
                 </div>
                 {exportMsg && (
-                  <p role="status" className="absolute left-2 top-14 z-20 rounded-full bg-[var(--navy)]/92 px-3 py-1.5 text-sm font-bold text-white shadow">
+                  <p role="status" className="absolute z-20 rounded-full bg-[var(--navy)]/92 px-3 py-1.5 text-sm font-bold text-white shadow" style={{ top: "calc(env(safe-area-inset-top) + 112px)", left: "calc(env(safe-area-inset-left) + 8px)" }}>
                     {exportMsg}
                   </p>
                 )}
                 {/* Zoom +/- floating, left edge */}
-                <div className="absolute left-2 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1.5"
+                <div className="absolute top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1.5" style={{ left: "calc(env(safe-area-inset-left) + 8px)" }}
                   onPointerDown={(e) => e.stopPropagation()}>
                   <button type="button" aria-label={t("تكبير")} onPointerDown={(e) => { e.stopPropagation(); zoomBy(1 / 1.4); }}
                     className="flex h-11 w-11 touch-manipulation items-center justify-center rounded-full bg-white/95 text-[#0B5D3B] shadow ring-1 ring-[var(--border)] active:scale-95">
@@ -3039,7 +3074,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
                   )}
                 </div>
                 {/* Scale bar + live X/Y readout, bottom-left */}
-                <div className="pointer-events-none absolute bottom-2 left-2 z-10">
+                <div className="pointer-events-none absolute z-10" style={{ bottom: "calc(env(safe-area-inset-bottom) + 66px)", left: "calc(env(safe-area-inset-left) + 8px)" }}>
                   {cadActive && (
                     <p className="num mb-1.5 w-fit rounded-lg bg-[var(--navy)]/92 px-2.5 py-1 text-xs font-bold text-white shadow" role="status">
                       X={fmt(picking?.e ?? measureCoord?.e ?? view.cx, dec)} · Y={fmt(picking?.n ?? measureCoord?.n ?? view.cy, dec)}
@@ -3059,7 +3094,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
                   </div>
                 </div>
                 {draftPts.length > 0 && (
-                  <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 gap-2"
+                  <div className="absolute left-1/2 z-20 flex -translate-x-1/2 gap-2" style={{ bottom: "calc(env(safe-area-inset-bottom) + 70px)" }}
                     onPointerDown={(e) => e.stopPropagation()}>
                     <button type="button" onClick={finishDraft}
                       className="flex h-11 items-center gap-1 rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] shadow active:scale-95">
@@ -3074,8 +3109,9 @@ ${all.join(", ")}`, currentLayer)?.trim();
                   </div>
                 )}
               </div>
-              {/* FastView-style bottom tabs + horizontal sub-tool strip */}
-              <div className="bg-[#111] text-white" onPointerDown={(e) => e.stopPropagation()}>
+              {/* FastView-style bottom tabs + horizontal sub-tool strip,
+                  overlaying the canvas; panels expand upward over it. */}
+              <div className="absolute inset-x-0 bottom-0 z-30 bg-[#111]/95 text-white backdrop-blur" onPointerDown={(e) => e.stopPropagation()}>
                 {panel && (
                   <div role="dialog" aria-label={t3(L("أدوات", "Outils", "Tools"))}
                     className="max-h-56 overflow-y-auto border-t border-white/10 px-2 py-2">
@@ -3319,7 +3355,12 @@ ${all.join(", ")}`, currentLayer)?.trim();
                   </div>
                 )}
                 <nav aria-label={t3(L("أدوات المخطط", "Outils du plan", "Plan tools"))}
-                  className="flex overflow-x-auto border-t border-white/10">
+                  className="flex overflow-x-auto border-t border-white/10"
+                  style={{
+                    paddingBottom: "env(safe-area-inset-bottom)",
+                    paddingLeft: "env(safe-area-inset-left)",
+                    paddingRight: "env(safe-area-inset-right)",
+                  }}>
                   {([
                     { key: "annotation", icon: StickyNote, label: L("تعليق", "Annotation", "Annotation") },
                     { key: "draw", icon: PenTool, label: L("رسم", "Dessin", "Draw") },
@@ -3337,8 +3378,14 @@ ${all.join(", ")}`, currentLayer)?.trim();
                   ))}
                 </nav>
               </div>
+              {((measureMode !== "none" && (!hideMeasure || readoutPoint)) || pendingPin
+                || pinnedMeasurements.length > 0 || pins.length > 0
+                || measurePts.some((p) => p.snapKind)) && (
+              <div className="absolute inset-x-3 z-20 max-h-[45%] space-y-3 overflow-y-auto"
+                style={{ bottom: "calc(env(safe-area-inset-bottom) + 70px)" }}
+                onPointerDown={(e) => e.stopPropagation()}>
               {measureMode !== "none" && !hideMeasure && (
-                <div className="px-4 pt-3" role="status">
+                <div className="rounded-2xl bg-[var(--surface)]/95 px-4 py-3 shadow-lg ring-1 ring-[var(--border)] backdrop-blur" role="status">
                   {measureDistance ? (
                     <div>
                       <ResultRow label={`${t("المسافة المقاسة")} (${prefs.lengthUnit})`} value={fmt(convertLength(measureDistance.distance, prefs.lengthUnit), dec)} strong />
@@ -3421,7 +3468,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
                 </div>
               )}
               {measureMode !== "none" && readoutPoint && (
-                <div className="mx-4 mt-3 rounded-2xl bg-[var(--surface-alt)] p-3 ring-1 ring-[var(--border)]" role="status">
+                <div className="rounded-2xl bg-[var(--surface)]/95 p-3 shadow-lg ring-1 ring-[var(--border)] backdrop-blur" role="status">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="flex-1 font-bold">
                       {t3(L("قراءة الإحداثيات", "Lecture des coordonnées", "Coordinate readout"))}
@@ -3477,13 +3524,13 @@ ${all.join(", ")}`, currentLayer)?.trim();
                 </div>
               )}
               {measurePts.some((p) => p.snapKind) && (
-                <p className="px-4 pt-1 text-xs font-semibold text-[var(--success)]">
+                <p className="w-fit rounded-full bg-[var(--surface)]/95 px-3 py-1 text-xs font-semibold text-[var(--success)] shadow ring-1 ring-[var(--border)]">
                   {t("الالتقاط:")}{" "}
                   <span className="num">{measurePts.map((p) => p.snapKind ?? "—").join(" · ")}</span>
                 </p>
               )}
               {pendingPin && (
-                <div className="px-4 pt-3">
+                <div className="rounded-2xl bg-[var(--surface)]/95 p-3 shadow-lg ring-1 ring-[var(--border)] backdrop-blur">
                   <p className="num text-sm font-semibold text-[var(--dim)]">
                     E={fmt(pendingPin.e, dec)} · N={fmt(pendingPin.n, dec)}
                   </p>
@@ -3524,7 +3571,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
                 </div>
               )}
               {pinnedMeasurements.length > 0 && (
-                <div className="px-4 pt-3">
+                <div className="rounded-2xl bg-[var(--surface)]/95 p-3 shadow-lg ring-1 ring-[var(--border)] backdrop-blur">
                   <h3 className="font-bold">
                     {t3(L("قياسات مثبتة على المخطط", "Mesures épinglées sur le plan", "Pinned measurements"))}
                     {" "}(<span className="num">{pinnedMeasurements.length}</span>)
@@ -3559,7 +3606,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
                 </div>
               )}
               {pins.length > 0 && (
-                <div className="px-4 pt-3">
+                <div className="rounded-2xl bg-[var(--surface)]/95 p-3 shadow-lg ring-1 ring-[var(--border)] backdrop-blur">
                   <h3 className="font-bold">
                     {t("ملاحظات على المخطط")} (<span className="num">{pins.length}</span>)
                   </h3>
@@ -3597,18 +3644,11 @@ ${all.join(", ")}`, currentLayer)?.trim();
                   )}
                 </div>
               )}
-              <p data-hint className="px-4 pb-4 pt-2 text-xs text-[var(--dim)]">
-                {measureMode !== "none"
-                  ? t3(L(
-                    "اضغط واسحب: العدسة المكبرة تتبع نقطة الالتقاط، وارفع إصبعك للتثبيت",
-                    "Appuyez et glissez : la loupe suit le point d'accrochage, relâchez pour placer",
-                    "Press and drag: the loupe follows the snap point, release to place",
-                  ))
-                  : t("اسحب للتحريك، وقرّب إصبعين أو عجلة الفأرة للتكبير")} • {t("الشمال")} ↑
-              </p>
+              </div>
+              )}
             </Card>
 
-            <Card className={showDetails ? "" : "hidden"}>
+            <Card className={`${showDetails ? "" : "hidden"} order-2 mx-4 mt-4 shrink-0`}>
               <div className="flex flex-wrap gap-2 text-sm font-semibold">
                 <span className="rounded-full bg-[var(--surface-alt)] px-3 py-1.5 ring-1 ring-[var(--border)]">
                   <span className="num">
@@ -3677,7 +3717,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
               )}
             </Card>
 
-            <Card className={showDetails ? "" : "hidden"}>
+            <Card className={`${showDetails ? "" : "hidden"} order-2 mx-4 mt-4 shrink-0`}>
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 text-lg font-bold">
                   <Layers size={22} aria-hidden /> {t("الطبقات")}
@@ -3868,7 +3908,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
               )}
             </Card>
 
-            <Card className={showDetails ? "" : "hidden"}>
+            <Card className={`${showDetails ? "" : "hidden"} order-2 mx-4 mt-4 shrink-0`}>
               <h2 className="text-lg font-bold">
                 {t("النقاط المستخرجة")} (<span className="num">{points.length}</span>)
               </h2>
@@ -3976,7 +4016,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
               )}
             </Card>
 
-            {showDetails && exportCard}
+            {showDetails && <div className="order-2 mx-4 mb-8 mt-4 shrink-0">{exportCard}</div>}
 
             <GhostButton onClick={() => { setDrawing(null); setFileName(""); setError(""); setConverted(null); setSavedToLibrary(false); }}>
               {t("فتح ملف آخر")}
