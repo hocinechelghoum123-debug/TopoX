@@ -37,7 +37,9 @@ export function gridVolume(levels: number[][], spacingX: number, spacingY: numbe
   let cut = 0; let fill = 0;
   for (let r = 0; r < levels.length - 1; r++) {
     for (let c = 0; c < (levels[r]?.length ?? 0) - 1; c++) {
-      const corners = [levels[r]?.[c], levels[r]?.[c + 1], levels[r + 1]?.[c], levels[r + 1]?.[c + 1]]
+      // Perimeter order TL → TR → BR → BL (row-major order would pair
+      // diagonal corners and corrupt the cut/fill split on mixed cells).
+      const corners = [levels[r]?.[c], levels[r]?.[c + 1], levels[r + 1]?.[c + 1], levels[r + 1]?.[c]]
         .map((z) => (z ?? design) - design);
       const cellArea = spacingX * spacingY;
       // Split cell into 4 triangles from centre (mean depth) — stable for mixed sign.
@@ -88,7 +90,9 @@ export function twoFace(flA: number, flB: number, frA: number, frB: number) {
   const fl = norm(flB - flA); const fr = norm(frB - frA);
   let mean = (fl + fr) / 2;
   if (Math.abs(fl - fr) > 180) mean = norm(mean + 180);
-  return { fl, fr, mean: norm(mean), spreadArcsec: Math.abs(fl - fr) * 3600 };
+  // Circular spread: 359° vs 1° differ by 2°, not 358°.
+  const spread = Math.min(Math.abs(fl - fr), 360 - Math.abs(fl - fr));
+  return { fl, fr, mean: norm(mean), spreadArcsec: spread * 3600 };
 }
 
 /** Building height from vertical angles (deg, +up) at known distance. */
@@ -120,7 +124,8 @@ export function subdivideTrapezoid(a: number, b: number, depth: number, targetAr
   else x = (-a + Math.sqrt(a * a + 4 * k * targetArea)) / (2 * k);
   const widthAtCut = a + ((b - a) * x) / depth;
   return { totalArea, cutDistance: x, widthAtCut, remainingArea: totalArea - targetArea,
-    valid: x >= 0 && x <= depth && targetArea <= totalArea };
+    valid: a > 0 && b >= 0 && depth > 0 && targetArea >= 0
+      && x >= 0 && x <= depth && targetArea <= totalArea };
 }
 
 /** Contour crossing between two points: fraction + interpolated position. */
@@ -144,7 +149,8 @@ export const LENGTH_FACTORS: Record<string, number> = {
   m: 1, cm: 0.01, mm: 0.001, km: 1000, ft: 0.3048, in: 0.0254, yd: 0.9144, mi: 1609.344,
 };
 export function convertUnit(value: number, from: string, to: string) {
-  return (value * (LENGTH_FACTORS[from] ?? 1)) / (LENGTH_FACTORS[to] ?? 1);
+  const f = LENGTH_FACTORS[from]; const t = LENGTH_FACTORS[to];
+  return f === undefined || t === undefined ? NaN : (value * f) / t;
 }
 /** Drawing scale: ground distance from paper distance at 1:scale. */
 export function scaleDistance(paperMm: number, scaleDenominator: number) {
@@ -163,7 +169,11 @@ export function tapeCorrections(o: {
   const w = o.massPerM * 9.80665;
   const sag = o.spanM > 0 && o.tensionN > 0
     ? -((w * w * o.spanM ** 3) / (24 * o.tensionN * o.tensionN)) * (o.measured / o.spanM) : 0;
-  const slopeCorr = o.measured > 0 ? -(o.heightDiff * o.heightDiff) / (2 * o.measured) : 0;
+  // Exact slope reduction √(L²−h²)−L (not the −h²/2L approximation);
+  // undefined when |h| > L.
+  const slopeCorr = o.measured > 0 && Math.abs(o.heightDiff) <= o.measured
+    ? Math.sqrt(o.measured * o.measured - o.heightDiff * o.heightDiff) - o.measured
+    : NaN;
   const total = temp + tension + sag + slopeCorr;
   return { temp, tension, sag, slope: slopeCorr, total, corrected: o.measured + total };
 }
@@ -171,7 +181,8 @@ export function tapeCorrections(o: {
 /** Curvature & refraction correction (m) for distance km; k=0.13 typical. */
 export function curvatureRefraction(distanceM: number, k = 0.13) {
   const R = 6371000;
-  const curvature = (distanceM * distanceM) / (2 * R);
+  // Exact earth-curvature drop √(R²+D²)−R (series D²/2R is its approximation).
+  const curvature = Math.sqrt(R * R + distanceM * distanceM) - R;
   const refraction = k * curvature;
   return { curvature, refraction, combined: curvature - refraction };
 }
@@ -222,6 +233,9 @@ export function chainageOffset(a: { e: number; n: number }, b: { e: number; n: n
 }
 
 export function formatChainage(m: number): string {
-  const km = Math.floor(m / 1000); const rest = m - km * 1000;
-  return `${km}+${rest.toFixed(2).padStart(6, "0")}`;
+  if (!Number.isFinite(m)) return "—";
+  const sign = m < 0 ? "-" : "";
+  const abs = Math.abs(m);
+  const km = Math.floor(abs / 1000); const rest = abs - km * 1000;
+  return `${sign}${km}+${rest.toFixed(2).padStart(6, "0")}`;
 }

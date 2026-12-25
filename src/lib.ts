@@ -248,7 +248,8 @@ export const REPORT_SOURCE_LABELS: Record<string, string> = {
 /** Parse a user-typed number; accepts comma decimal separator. NaN if empty/invalid. */
 export function parseNum(s: string): number {
   const t = s.trim().replace(/\s/g, "").replace(",", ".");
-  if (!t) return NaN;
+  // Strict decimal (optional exponent): rejects hex, "12abc", "1.2.3", "".
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(t)) return NaN;
   return Number(t);
 }
 
@@ -320,7 +321,8 @@ export function distanceBearing(e1: number, n1: number, e2: number, n2: number):
   const dE = e2 - e1;
   const dN = n2 - n1;
   const distance = Math.hypot(dE, dN);
-  let bearingDeg = (Math.atan2(dE, dN) * 180) / Math.PI;
+  // Bearing of coincident points is undefined — never report a false 0° (north).
+  let bearingDeg = distance === 0 ? NaN : (Math.atan2(dE, dN) * 180) / Math.PI;
   if (bearingDeg < 0) bearingDeg += 360;
   return { distance, bearingDeg, dE, dN };
 }
@@ -331,7 +333,8 @@ export function pointFrom(e: number, n: number, distance: number, bearingDeg: nu
 }
 
 /** Shoelace area (absolute) + perimeter for a closed polygon of E/N points. */
-export function polygonArea(pts: { e: number; n: number }[]): { area: number; perimeter: number } {
+export function polygonArea(pts: { e: number; n: number }[]):
+  { area: number; perimeter: number; signedArea: number; twiceArea: number } {
   let twice = 0;
   let perimeter = 0;
   for (let i = 0; i < pts.length; i++) {
@@ -341,7 +344,9 @@ export function polygonArea(pts: { e: number; n: number }[]): { area: number; pe
     twice += a.e * b.n - b.e * a.n;
     perimeter += Math.hypot(b.e - a.e, b.n - a.n);
   }
-  return { area: Math.abs(twice) / 2, perimeter };
+  // signedArea > 0 for CCW (E/N axes), < 0 for CW; twiceArea is the raw
+  // shoelace sum Σ(Ei·Ni+1 − Ei+1·Ni), exposed for step-by-step display.
+  return { area: Math.abs(twice) / 2, perimeter, signedArea: twice / 2, twiceArea: twice };
 }
 
 export interface Slope {
@@ -370,6 +375,12 @@ export function dmsToDecimal(deg: number, min: number, sec: number): number {
   return sign * (Math.abs(deg) + Math.abs(min) / 60 + Math.abs(sec) / 3600);
 }
 
+/** Professional DMS entry: minutes/seconds must be in [0, 60). */
+export function isValidDMS(deg: number, min: number, sec: number): boolean {
+  return [deg, min, sec].every(Number.isFinite)
+    && min >= 0 && min < 60 && sec >= 0 && sec < 60;
+}
+
 export function decimalToDMS(decimal: number): { deg: number; min: number; sec: number } {
   const sign = decimal < 0 ? -1 : 1;
   const abs = Math.abs(decimal);
@@ -385,12 +396,14 @@ export function decimalToDMS(decimal: number): { deg: number; min: number; sec: 
 }
 
 export function formatDMS(decimal: number): string {
+  if (!Number.isFinite(decimal)) return "—";
   const { deg, min, sec } = decimalToDMS(decimal);
   const secText = sec.toFixed(2).padStart(5, "0");
   return localizeDigits(`${deg}°${String(min).padStart(2, "0")}′${secText}″`);
 }
 
 export function formatAngle(decimalDeg: number, unit: AngleUnit): string {
+  if (!Number.isFinite(decimalDeg)) return "—";
   if (unit === "dms") return formatDMS(decimalDeg);
   if (unit === "grad") return `${fmt((decimalDeg * 200) / 180, 4)} gon`;
   return `${fmt(decimalDeg, 6)}°`;
@@ -418,7 +431,7 @@ function bearingUnit(bearingDeg: number): EN {
 /** Intersection of two bearing rays. Null when (near-)parallel. */
 export function intersectBearingBearing(
   a: EN, bearingA: number, b: EN, bearingB: number,
-): { point: EN; distA: number; distB: number } | null {
+): { point: EN; distA: number; distB: number; intersectionAngleDeg: number } | null {
   const u = bearingUnit(bearingA);
   const v = bearingUnit(bearingB);
   const cross = u.e * v.n - u.n * v.e;
@@ -427,7 +440,9 @@ export function intersectBearingBearing(
   const dn = b.n - a.n;
   const t = (de * v.n - dn * v.e) / cross;
   const s = (de * u.n - dn * u.e) / cross;
-  return { point: { e: a.e + t * u.e, n: a.n + t * u.n }, distA: t, distB: s };
+  // Angle at which the rays cross (0–180°); near 0/180 the fix is weak.
+  const intersectionAngleDeg = Math.abs(angleDiff(bearingB, bearingA));
+  return { point: { e: a.e + t * u.e, n: a.n + t * u.n }, distA: t, distB: s, intersectionAngleDeg };
 }
 
 /**
@@ -852,8 +867,13 @@ export function latLonToUtm(lat: number, lon: number, zone: number): UtmPoint {
   ));
   const hemisphere: "N" | "S" = lat < 0 ? "S" : "N";
   if (hemisphere === "S") northing += 10000000;
-  const convergenceDeg = (Math.atan(Math.tan(lam - lam0) * sinPhi) * 180) / Math.PI;
-  const scaleFactor = UTM_K0 * (1 + ((1 + c) * a * a) / 2);
+  // Meridian convergence, standard series in Δλ (radians → degrees).
+  const dl = lam - lam0;
+  const convergenceDeg = ((dl * sinPhi
+    + (dl ** 3 / 3) * sinPhi * cosPhi * cosPhi * (1 + 3 * c + 2 * c * c)
+    + (dl ** 5 / 15) * sinPhi * cosPhi ** 4 * (2 - t)) * 180) / Math.PI;
+  const scaleFactor = UTM_K0 * (1 + ((1 + c) * a * a) / 2
+    + ((5 - 4 * t + 42 * c + 13 * c * c - 28 * ep2) * a ** 4) / 24);
   return { zone, hemisphere, easting, northing, convergenceDeg, scaleFactor };
 }
 

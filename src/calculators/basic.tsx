@@ -2,9 +2,9 @@
 import { useState } from "react";
 import { Calculator, Plus, Trash2 } from "lucide-react";
 import { useT } from "../i18n";
-import { AREA_UNIT_LABEL, convertArea, distanceBearing, dmsToDecimal, fmt, formatAngle, formatDMS, levelHI, parseNum, pointFrom, polygonArea, slope, type AngleUnit, type Prefs, type State } from "../lib";
-import { Card, Field, ResultRow } from "../ui";
-import { FormulaBox, NumField } from "./shared";
+import { AREA_UNIT_LABEL, convertArea, distanceBearing, dmsToDecimal, fmt, isValidDMS, formatAngle, formatDMS, levelHI, parseNum, pointFrom, polygonArea, slope, type AngleUnit, type Prefs, type State } from "../lib";
+import { Card, ErrorText, Field, ResultRow } from "../ui";
+import { FormulaBox, NumField, StepsBox } from "./shared";
 import type { BarFn } from "./types";
 
 export function DistanceBearingCalc({ header, dec, unit, bar, touch, L, luLabel }: {
@@ -34,16 +34,23 @@ export function DistanceBearingCalc({ header, dec, unit, bar, touch, L, luLabel 
           </div>
           <div className="mt-4"><FormulaBox>{"D = √(ΔE² + ΔN²)   •   Gisement = atan2(ΔE, ΔN)"}</FormulaBox></div>
         </Card>
-        {r && (
+        {r && r.distance === 0 && <ErrorText>{t("النقطتان متطابقتان: المسافة صفر والاتجاه غير معرّف.")}</ErrorText>}
+        {r && r.distance > 0 && (
           <Card>
             <ResultRow label={`${t("المسافة الأفقية")} ${luLabel}`} value={L(r.distance)} strong />
             <ResultRow label={t("الاتجاه — Gisement")} value={formatAngle(r.bearingDeg, unit)} strong />
             <ResultRow label={unit === "dms" ? t("الاتجاه بالدرجات العشرية") : t("الاتجاه DMS")} value={unit === "dms" ? `${fmt(r.bearingDeg, 6)}°` : formatDMS(r.bearingDeg)} />
             <ResultRow label={`ΔE ${luLabel}`} value={L(r.dE)} />
             <ResultRow label={`ΔN ${luLabel}`} value={L(r.dN)} />
+            <div className="pt-2"><StepsBox steps={[
+              `ΔE = ${fmt(v[2] ?? 0, dec)} − ${fmt(v[0] ?? 0, dec)} = ${fmt(r.dE, dec)} m`,
+              `ΔN = ${fmt(v[3] ?? 0, dec)} − ${fmt(v[1] ?? 0, dec)} = ${fmt(r.dN, dec)} m`,
+              `D = √(${fmt(r.dE, dec)}² + ${fmt(r.dN, dec)}²) = ${fmt(r.distance, dec)} m`,
+              `G = atan2(ΔE, ΔN) = ${formatDMS(r.bearingDeg)}`,
+            ]} /></div>
           </Card>
         )}
-        {bar(valid && r !== null, () => ({
+        {bar(valid && r !== null && r.distance > 0, () => ({
           type: "distance-bearing",
           title: t(`المسافة والاتجاه — ${r ? fmt(r.distance, dec) : ""} m`),
           inputs: { "E1 (m)": v[0] ?? 0, "N1 (m)": v[1] ?? 0, "E2 (m)": v[2] ?? 0, "N2 (m)": v[3] ?? 0 },
@@ -68,7 +75,7 @@ export function PointFromCalc({ header, dec, unit, bar, touch }: {
   const [bearing, setBearing] = useState("");
   const [bd, setBd] = useState(""); const [bm, setBm] = useState(""); const [bs, setBs] = useState("");
   const bearingDeg = unit === "dms"
-    ? ([bd, bm, bs].map(parseNum).every(Number.isFinite) ? dmsToDecimal(parseNum(bd), parseNum(bm), parseNum(bs)) : NaN)
+    ? (isValidDMS(parseNum(bd), parseNum(bm), parseNum(bs)) ? dmsToDecimal(parseNum(bd), parseNum(bm), parseNum(bs)) : NaN)
     : parseNum(bearing);
   const v = [e, n, dist].map(parseNum);
   const valid = v.every(Number.isFinite) && Number.isFinite(bearingDeg) && (v[2] ?? -1) >= 0;
@@ -106,6 +113,12 @@ export function PointFromCalc({ header, dec, unit, bar, touch }: {
             <ResultRow label={t("E الجديدة (m)")} value={fmt(r.e, dec)} strong />
             <ResultRow label={t("N الجديدة (m)")} value={fmt(r.n, dec)} strong />
             <ResultRow label={t("الاتجاه المستعمل")} value={formatAngle(((bearingDeg % 360) + 360) % 360, unit)} />
+            <div className="pt-2"><StepsBox steps={[
+              `ΔE = D·sin(G) = ${fmt(v[2] ?? 0, dec)} × sin(${fmt(((bearingDeg % 360) + 360) % 360, 4)}°) = ${fmt(r.e - (v[0] ?? 0), dec)} m`,
+              `ΔN = D·cos(G) = ${fmt(v[2] ?? 0, dec)} × cos(${fmt(((bearingDeg % 360) + 360) % 360, 4)}°) = ${fmt(r.n - (v[1] ?? 0), dec)} m`,
+              `E₂ = ${fmt(v[0] ?? 0, dec)} + ${fmt(r.e - (v[0] ?? 0), dec)} = ${fmt(r.e, dec)} m`,
+              `N₂ = ${fmt(v[1] ?? 0, dec)} + ${fmt(r.n - (v[1] ?? 0), dec)} = ${fmt(r.n, dec)} m`,
+            ]} /></div>
           </Card>
         )}
         {bar(valid && r !== null, () => ({
@@ -209,6 +222,11 @@ export function AreaCalc({ header, dec, state, bar, touch, L, luLabel, prefs }: 
             <ResultRow label={t("المساحة (آر)")} value={fmt(r.area / 100, 2)} />
             <ResultRow label={`${t("المحيط")} ${luLabel}`} value={L(r.perimeter)} />
             <ResultRow label={t("عدد النقاط")} value={String(pts.length)} />
+            <div className="pt-2"><StepsBox steps={[
+              `Σ(Eᵢ·Nᵢ₊₁ − Eᵢ₊₁·Nᵢ) = ${fmt(r.twiceArea, 2)} m²`,
+              `S = |${fmt(r.twiceArea, 2)}| / 2 = ${fmt(r.area, 2)} m²`,
+              `P = Σ√(ΔE² + ΔN²) = ${fmt(r.perimeter, dec)} m`,
+            ]} /></div>
           </Card>
         )}
         {bar(valid && r !== null, () => ({
@@ -253,6 +271,12 @@ export function SlopeCalc({ header, dec, unit, bar, touch, L, luLabel }: {
             <ResultRow label={t("الميل (%)")} value={`${fmt(r.percent, 2)} %`} strong />
             <ResultRow label={t("زاوية الميل")} value={formatAngle(r.degrees, unit)} />
             <ResultRow label={t("النسبة")} value={t(r.ratioText)} />
+            <ResultRow label={t("المسافة المائلة (m)")} value={fmt(Math.hypot(v[2] ?? 0, r.rise), dec)} />
+            <div className="pt-2"><StepsBox steps={[
+              `ΔZ = ${fmt(v[1] ?? 0, dec)} − ${fmt(v[0] ?? 0, dec)} = ${fmt(r.rise, dec)} m`,
+              `Pente = ΔZ / D × 100 = ${fmt(r.rise, dec)} / ${fmt(v[2] ?? 0, dec)} × 100 = ${fmt(r.percent, 2)} %`,
+              `α = atan(ΔZ / D) = ${formatDMS(Math.abs(r.degrees))}`,
+            ]} /></div>
             <p className="pt-2 text-sm text-[var(--dim)]">
               {r.rise > 0 ? t("صعود من النقطة الأولى إلى الثانية.") : r.rise < 0 ? t("نزول من النقطة الأولى إلى الثانية.") : t("النقطتان على نفس المنسوب.")}
             </p>
@@ -338,6 +362,10 @@ export function LevelCalc({ header, dec, bar, touch }: {
             {rows.map((row, i) => (
               <ResultRow key={i} label={t(`منسوب ${row.label || t(`نقطة ${i + 1}`)} (m)`)} value={fmt(r.levels[i] ?? NaN, dec)} />
             ))}
+            <div className="pt-2"><StepsBox steps={[
+              `HI = RL + BS = ${fmt(rlV, dec)} + ${fmt(bsV, dec)} = ${fmt(r.hi, dec)} m`,
+              ...rows.map((row, i) => `RL(${row.label || i + 1}) = HI − FS = ${fmt(r.hi, dec)} − ${fmt(fsVals[i] ?? 0, dec)} = ${fmt(r.levels[i] ?? NaN, dec)} m`),
+            ]} /></div>
           </Card>
         )}
         {bar(valid && r !== null, () => ({
@@ -363,7 +391,7 @@ export function AngleCalc({ header, bar, touch }: { header: React.ReactNode; bar
   const [d, setD] = useState(""); const [m, setM] = useState(""); const [s, setS] = useState("");
   const [decVal, setDecVal] = useState("");
   const decimal = mode === "dms-to-dec"
-    ? ([d, m, s].map(parseNum).every(Number.isFinite) ? dmsToDecimal(parseNum(d), parseNum(m), parseNum(s)) : NaN)
+    ? (isValidDMS(parseNum(d), parseNum(m), parseNum(s)) ? dmsToDecimal(parseNum(d), parseNum(m), parseNum(s)) : NaN)
     : parseNum(decVal);
   const valid = Number.isFinite(decimal);
   const set = (fn: (v: string) => void) => (v: string) => { fn(v); touch(); };
@@ -410,6 +438,15 @@ export function AngleCalc({ header, bar, touch }: { header: React.ReactNode; bar
             <ResultRow label={t("درجات عشرية °")} value={fmt(decimal, 6)} strong />
             <ResultRow label={t("غراد — gon / grade")} value={fmt((decimal * 200) / 180, 6)} />
             <ResultRow label={t("راديان — rad")} value={fmt((decimal * Math.PI) / 180, 6)} />
+            <div className="pt-2"><StepsBox steps={mode === "dms-to-dec" ? [
+              `° = ${d} + ${m}/60 + ${s}/3600 = ${fmt(decimal, 6)}°`,
+              `gon = ${fmt(decimal, 6)} × 200/180 = ${fmt((decimal * 200) / 180, 6)}`,
+              `rad = ${fmt(decimal, 6)} × π/180 = ${fmt((decimal * Math.PI) / 180, 6)}`,
+            ] : [
+              `DMS = ${formatDMS(decimal)}`,
+              `gon = ${fmt(decimal, 6)} × 200/180 = ${fmt((decimal * 200) / 180, 6)}`,
+              `rad = ${fmt(decimal, 6)} × π/180 = ${fmt((decimal * Math.PI) / 180, 6)}`,
+            ]} /></div>
           </Card>
         )}
         {bar(valid, () => ({

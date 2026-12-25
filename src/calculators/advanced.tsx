@@ -4,7 +4,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useT } from "../i18n";
 import { circularCurve, earthworkVolumes, fmt, formatAngle, formatDMS, freeStation, intersectBearingBearing, intersectDistanceDistance, latLonToUtm, norm360, parseNum, stakeout, utmCentralMeridian, utmToLatLon, utmZoneForLongitude, type AngleUnit, type State } from "../lib";
 import { Card, ErrorText, Field, ResultRow } from "../ui";
-import { AngleField, DataTable, FormulaBox, MethodNote, NumField, PointFields, Toggle, fin } from "./shared";
+import { AngleField, DataTable, FormulaBox, MethodNote, NumField, PointFields, StepsBox, Toggle, fin } from "./shared";
 import type { BarFn } from "./types";
 
 export function IntersectBBCalc({ header, dec, unit, bar, touch, L, luLabel }: {
@@ -43,6 +43,18 @@ export function IntersectBBCalc({ header, dec, unit, bar, touch, L, luLabel }: {
             <ResultRow label={t("N النقطة (m)")} value={fmt(r.point.n, dec)} strong />
             <ResultRow label={`${t("المسافة من A")} ${luLabel}`} value={L(r.distA)} />
             <ResultRow label={`${t("المسافة من B")} ${luLabel}`} value={L(r.distB)} />
+            <ResultRow label={t("زاوية التقاطع")} value={formatAngle(r.intersectionAngleDeg, unit)} />
+            {(r.intersectionAngleDeg < 30 || r.intersectionAngleDeg > 150) && (
+              <p className="pt-2 text-sm font-semibold text-[var(--danger)]">
+                {t("تنبيه: زاوية التقاطع ضعيفة (قريبة من 0 أو 180 درجة) — النقطة غير موثوقة، غيّر المحطات.")}
+              </p>
+            )}
+            <div className="pt-2"><StepsBox steps={[
+              `t = ${fmt(r.distA, dec)} m (A → P)`,
+              `s = ${fmt(r.distB, dec)} m (B → P)`,
+              `E = ${fmt(v[0] ?? 0, dec)} + t·sin(Gᴀ) = ${fmt(r.point.e, dec)} m`,
+              `N = ${fmt(v[1] ?? 0, dec)} + t·cos(Gᴀ) = ${fmt(r.point.n, dec)} m`,
+            ]} /></div>
             {(r.distA < 0 || r.distB < 0) && (
               <p className="pt-2 text-sm font-semibold text-[var(--danger)]">
                 {t("تنبيه: النقطة تقع خلف إحدى المحطتين بالنسبة لاتجاهها — تحقق من الاتجاهات.")}
@@ -121,6 +133,11 @@ export function IntersectDDCalc({ header, dec, bar, touch, L, luLabel }: {
             <ResultRow label={`${t("المسافة بين المحطتين A–B")} ${luLabel}`} value={L(r.baseDistance)} />
             <ResultRow label={`${t("بعد النقطة عن الخط A–B")} ${luLabel}`} value={L(r.height)} />
             <ResultRow label={t("الحل الآخر E / N (m)")} value={`${fmt(r.other.e, dec)} / ${fmt(r.other.n, dec)}`} />
+            <div className="pt-2"><StepsBox steps={[
+              `D(A–B) = ${fmt(r.baseDistance, dec)} m`,
+              `x = (dᴀ² − dʙ² + D²) / 2D = ${fmt(((v[4] ?? 0) ** 2 - (v[5] ?? 0) ** 2 + r.baseDistance ** 2) / (2 * r.baseDistance), dec)} m`,
+              `h = √(dᴀ² − x²) = ${fmt(r.height, dec)} m`,
+            ]} /></div>
           </Card>
         )}
         {bar(ready && r !== null, () => ({
@@ -433,6 +450,12 @@ export function CurveCalc({ header, dec, unit, bar, touch, L, luLabel }: {
             <ResultRow label={`${t("المسافة الخارجية E")} ${luLabel}`} value={L(r.external)} />
             <ResultRow label={`${t("سهم المنحنى M")} ${luLabel}`} value={L(r.midOrdinate)} />
             <ResultRow label={t("درجة المنحنى لقوس 20 m")} value={formatAngle(r.degreeOfCurve20m, unit)} />
+            <div className="pt-2"><StepsBox steps={[
+              `Δ/2 = ${formatDMS(r.deflectionDeg / 2)}`,
+              `T = R·tan(Δ/2) = ${fmt(radiusV, dec)} × tan(Δ/2) = ${fmt(r.tangent, dec)} m`,
+              `C = 2R·sin(Δ/2) = ${fmt(r.chord, dec)} m`,
+              `L = R·Δ(rad) = ${fmt(radiusV, dec)} × ${fmt((r.deflectionDeg * Math.PI) / 180, 6)} = ${fmt(r.arcLength, dec)} m`,
+            ]} /></div>
           </Card>
         )}
         {bar(ready && r !== null, () => ({
@@ -584,9 +607,12 @@ export function UtmCalc({ header, dec, bar, touch }: {
     && latV >= -80 && latV <= 84 && lonV >= -180 && lonV <= 180
     ? latLonToUtm(latV, lonV, zoneV)
     : null;
-  const inverse = mode === "utm2ll" && zoneOk && fin(eastV, northV)
+  const utmRangeOk = eastV >= 100000 && eastV <= 900000 && northV >= 0 && northV <= 10000000;
+  const inverseRaw = mode === "utm2ll" && zoneOk && fin(eastV, northV) && utmRangeOk
     ? utmToLatLon(zoneV, hemisphere, eastV, northV)
     : null;
+  const inverse = inverseRaw && inverseRaw.lat >= -80 && inverseRaw.lat <= 84
+    && inverseRaw.lon >= -180 && inverseRaw.lon <= 180 ? inverseRaw : null;
   const inverseForward = inverse ? latLonToUtm(inverse.lat, inverse.lon, zoneV) : null;
   const ready = mode === "ll2utm" ? forward !== null : inverse !== null;
 
@@ -655,6 +681,9 @@ export function UtmCalc({ header, dec, bar, touch }: {
         </Card>
         {mode === "ll2utm" && fin(latV, lonV) && !forward && (
           <ErrorText>{t("خط العرض يجب أن يكون بين ‎-80‎ و84، وخط الطول بين ‎-180‎ و180، والمنطقة بين 1 و60.")}</ErrorText>
+        )}
+        {mode === "utm2ll" && fin(eastV, northV) && !inverse && (
+          <ErrorText>{t("قيم UTM خارج النطاق الصحيح: E بين 100000 و900000، وN بين 0 و10000000.")}</ErrorText>
         )}
         {forward && (
           <Card>

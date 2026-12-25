@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useT, type Lang } from "../i18n";
 import { fmt, parseNum } from "../lib";
 import { Card, ResultRow } from "../ui";
-import { DataTable, FormulaBox, MethodNote, NumField } from "../calculators/shared";
+import { DataTable, FormulaBox, MethodNote, NumField, StepsBox } from "../calculators/shared";
 import type { BarFn } from "../calculators/types";
 import * as M from "./math";
 
@@ -45,6 +45,8 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
         fs: Number.isFinite(l[2]) ? (l[2] ?? null) : null,
       }));
       if (rows.length < 2 || rows[0]?.bs === null) return null;
+      if (rows[rows.length - 1]?.fs === null) return null;
+      if (rows.some((r) => r.bs === null && r.is === null && r.fs === null)) return null;
       const r = M.levelBook(v.start ?? 0, rows, Number.isFinite(v.end) ? v.end : undefined);
       return {
         rows: [
@@ -72,6 +74,7 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       { key: "dist", label: ["المسافة A–B (m)", "Distance A–B (m)", "Distance A–B (m)"], def: "60" },
     ],
     compute: (v) => {
+      if ((v.dist ?? 0) <= 0) return null;
       const r = M.twoPeg(v.aNear ?? 0, v.bNear ?? 0, v.aMid ?? 0, v.bMid ?? 0, v.dist ?? 0);
       return { rows: [
         row(["الفرق الحقيقي (m)", "Différence vraie (m)", "True difference (m)"], f3(r.trueDiff)),
@@ -96,6 +99,8 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       hint: ["صفوف متساوية الطول", "Rangées de même longueur", "Equal-length rows"] },
     compute: (v, lines) => {
       if (lines.length < 2 || (lines[0]?.length ?? 0) < 2) return null;
+      if ((v.sx ?? 0) <= 0 || (v.sy ?? 0) <= 0) return null;
+      if (lines.some((l) => l.length !== lines[0]?.length || l.some((x) => !Number.isFinite(x)))) return null;
       const r = M.gridVolume(lines, v.sx ?? 0, v.sy ?? 0, v.design ?? 0);
       return { rows: [
         row(["حجم الحفر (m³)", "Déblai (m³)", "Cut volume (m³)"], fmt(r.cut, 2), true),
@@ -142,7 +147,7 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       hint: ["الاتجاه بالدرجات العشرية من الشمال", "Gisement décimal depuis le nord", "Decimal bearing from north"] },
     compute: (v, lines) => {
       const legs = lines.filter((l) => l.length >= 2).map((l) => ({ bearingDeg: l[0] ?? 0, distance: l[1] ?? 0 }));
-      if (legs.length === 0) return null;
+      if (legs.length === 0 || legs.some((l) => !(l.distance > 0))) return null;
       const r = M.linkTraverse({ e: v.e1 ?? 0, n: v.n1 ?? 0 }, { e: v.e2 ?? 0, n: v.n2 ?? 0 }, legs);
       return { rows: [
         row(["خطأ الإغلاق (m)", "Erreur de fermeture (m)", "Misclosure (m)"], fmt(r.misclose, 4), true),
@@ -186,6 +191,7 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       { key: "hi", label: ["ارتفاع الجهاز (m)", "Hauteur instrument (m)", "Instrument height (m)"], def: "1.55" },
     ],
     compute: (v) => {
+      if ((v.d ?? 0) <= 0 || Math.abs(v.top ?? 0) >= 90 || Math.abs(v.base ?? 0) >= 90) return null;
       const r = M.buildingHeight(v.d ?? 0, v.top ?? 0, v.base ?? 0, v.hi ?? 0);
       return { rows: [
         row(["الارتفاع الكلي (m)", "Hauteur totale (m)", "Total height (m)"], f3(r.height), true),
@@ -207,7 +213,7 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       { key: "x", label: ["المسافة x من BVC (m)", "Distance x depuis BVC (m)", "Distance x from BVC (m)"], def: "60" },
     ],
     compute: (v) => {
-      if ((v.len ?? 0) <= 0) return null;
+      if ((v.len ?? 0) <= 0 || (v.x ?? -1) < 0 || (v.x ?? 0) > (v.len ?? 0)) return null;
       const r = M.verticalCurve(v.len ?? 0, v.g1 ?? 0, v.g2 ?? 0, v.zbvc ?? 0, v.x ?? 0);
       return { rows: [
         row(["المنسوب عند x (m)", "Cote en x (m)", "Level at x (m)"], f3(r.level), true),
@@ -277,6 +283,7 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       { key: "h", label: ["الارتفاع h (m)", "Hauteur h (m)", "Height h (m)"], def: "5" },
     ],
     compute: (v) => {
+      if ((v.R ?? 0) <= 0 || (v.r ?? -1) < 0 || (v.h ?? 0) <= 0) return null;
       const r = M.stockpile(v.R ?? 0, v.r ?? 0, v.h ?? 0);
       return { rows: [
         row(["الحجم (m³)", "Volume (m³)", "Volume (m³)"], fmt(r.volume, 2), true),
@@ -296,7 +303,7 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       { key: "paper", label: ["مسافة على الورق (mm)", "Distance papier (mm)", "Paper distance (mm)"], def: "62" },
       { key: "scale", label: ["مقام المقياس 1:X", "Dénominateur d'échelle 1:X", "Scale denominator 1:X"], def: "500" },
     ],
-    compute: (v) => ({ rows: [
+    compute: (v) => ((v.scale ?? 0) <= 0 || (v.paper ?? -1) < 0 ? null : { rows: [
       row(["بالقدم ft", "En pieds ft", "In feet ft"], fmt(M.convertUnit(v.m ?? 0, "m", "ft"), 4), true),
       row(["بالبوصة in", "En pouces in", "In inches in"], fmt(M.convertUnit(v.m ?? 0, "m", "in"), 3)),
       row(["بالياردة yd", "En yards yd", "In yards yd"], fmt(M.convertUnit(v.m ?? 0, "m", "yd"), 4)),
@@ -307,7 +314,7 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
   "tape-corrections": {
     title: ["تصحيحات الشريط", "Corrections de ruban", "Tape corrections"],
     desc: ["حرارة، شد، ترهل، ميل", "Température, tension, flèche, pente", "Temperature, tension, sag, slope"],
-    formula: "Ct=αΔT·L · Cp=(P−P0)L/AE · Cs=−w²L³/24P² · Csl=−h²/2L",
+    formula: "Ct=αΔT·L · Cp=(P−P0)L/AE · Cs=−w²L³/24P² · Csl=√(L²−h²)−L",
     note: ["قيم افتراضية لشريط فولاذي 30 m.", "Valeurs par défaut : ruban acier 30 m.", "Defaults for a 30 m steel tape."],
     fields: [
       { key: "L", label: ["المسافة المقاسة (m)", "Distance mesurée (m)", "Measured distance (m)"], def: "100" },
@@ -322,6 +329,9 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       { key: "h", label: ["فرق الارتفاع بين الطرفين (m)", "Dénivelée entre extrémités (m)", "Height difference (m)"], def: "1.2" },
     ],
     compute: (v) => {
+      if ((v.L ?? 0) <= 0 || (v.p ?? 0) <= 0 || (v.area ?? 0) <= 0
+        || (v.span ?? 0) <= 0 || (v.mass ?? -1) < 0
+        || Math.abs(v.h ?? 0) > (v.L ?? 0)) return null;
       const r = M.tapeCorrections({
         measured: v.L ?? 0, tempC: v.temp ?? 0, standardTempC: v.t0 ?? 0,
         alpha: (v.alpha ?? 0) * 1e-6, tensionN: v.p ?? 0, standardTensionN: v.p0 ?? 0,
@@ -341,13 +351,14 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
   "curvature-refraction": {
     title: ["الكروية والانكسار", "Courbure et réfraction", "Curvature & refraction"],
     desc: ["تصحيح الميزانية للمسافات الطويلة", "Correction de nivellement longue portée", "Leveling correction, long sights"],
-    formula: "C = D²/2R · Rfr = k·C · Combined = C − Rfr (k≈0.13)",
+    formula: "C = √(R²+D²)−R · Rfr = k·C · Combined = C − Rfr (k≈0.13)",
     note: ["يُطرح التصحيح المجمع من القراءة البعيدة.", "À retrancher de la lecture lointaine.", "Subtract combined correction from the far reading."],
     fields: [
       { key: "d", label: ["المسافة (m)", "Distance (m)", "Distance (m)"], def: "800" },
       { key: "k", label: ["معامل الانكسار k", "Coefficient de réfraction k", "Refraction coefficient k"], def: "0.13" },
     ],
     compute: (v) => {
+      if ((v.d ?? -1) < 0 || (v.k ?? -1) < 0 || (v.k ?? 1) > 1) return null;
       const r = M.curvatureRefraction(v.d ?? 0, v.k ?? 0.13);
       return { rows: [
         row(["الكروية (mm)", "Courbure (mm)", "Curvature (mm)"], fmt(r.curvature * 1000, 2)),
@@ -367,6 +378,7 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       { key: "k", label: ["ثابت K", "Constante K", "Constant K"], def: "100" },
     ],
     compute: (v) => {
+      if ((v.s ?? -1) < 0 || (v.k ?? 0) <= 0 || Math.abs(v.v ?? 0) >= 90) return null;
       const r = M.stadia(v.s ?? 0, v.v ?? 0, v.k ?? 100);
       return { rows: [
         row(["المسافة الأفقية (m)", "Distance horizontale (m)", "Horizontal distance (m)"], f3(r.horizontal), true),
@@ -407,6 +419,7 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       { key: "dia", label: ["قطر الأنبوب (mm)", "Diamètre (mm)", "Pipe diameter (mm)"], def: "300" },
     ],
     compute: (v) => {
+      if ((v.len ?? -1) < 0 || (v.dia ?? -1) < 0) return null;
       const r = M.pipeInvert(v.inv ?? 0, v.len ?? 0, v.grade ?? 0, v.g1 ?? 0, v.g2 ?? 0, v.dia ?? 0);
       return { rows: [
         row(["الهبوط الكلي (m)", "Chute totale (m)", "Total fall (m)"], f3(r.fall)),
@@ -429,6 +442,7 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       { key: "s", label: ["الميل الجانبي s (1:s)", "Talus s (1:s)", "Side slope s (1:s)"], def: "1.5" },
     ],
     compute: (v) => {
+      if ((v.w ?? 0) <= 0 || (v.h ?? -1) < 0 || (v.s ?? -1) < 0) return null;
       const r = M.roadSection(v.w ?? 0, v.h ?? 0, v.s ?? 0);
       return { rows: [
         row(["العرض العلوي (m)", "Largeur en crête (m)", "Top width (m)"], f3(r.topWidth), true),
@@ -449,6 +463,7 @@ export const EXTRA_SPECS: Record<string, CalcSpec> = {
       { key: "np", label: ["N النقطة", "N du point", "Point N"], def: "4056180" },
     ],
     compute: (v) => {
+      if (Math.hypot((v.eb ?? 0) - (v.ea ?? 0), (v.nb ?? 0) - (v.na ?? 0)) === 0) return null;
       const r = M.chainageOffset({ e: v.ea ?? 0, n: v.na ?? 0 }, { e: v.eb ?? 0, n: v.nb ?? 0 },
         { e: v.ep ?? 0, n: v.np ?? 0 });
       return { rows: [
@@ -507,6 +522,11 @@ export function ExtraCalc({ type, header, bar, touch }: {
       </Card>
       {result && (
         <Card className="space-y-1">
+          <div className="pb-2"><StepsBox steps={[
+            spec.formula,
+            spec.fields.map((f) => `${tri(lang, f.label)} = ${vals[f.key] ?? ""}`).join(" · "),
+            ...(spec.lines ? [`${tri(lang, spec.lines.label)}: ${linesText.split("\n").filter(Boolean).length}`] : []),
+          ]} /></div>
           {result.rows.map((r, i) => (
             <ResultRow key={i} label={tri(lang, r.label)} value={r.value} strong={r.strong} />
           ))}

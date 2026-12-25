@@ -5,7 +5,7 @@ import { Check, Save } from "lucide-react";
 import { api } from "../api";
 import { queueCalculation } from "../shared/offline";
 import { useT } from "../i18n";
-import { dmsToDecimal, parseNum, type AngleUnit } from "../lib";
+import { dmsToDecimal, isValidDMS, parseNum, type AngleUnit } from "../lib";
 import { ErrorText, Field, PrimaryButton, numInputClass } from "../ui";
 
 
@@ -36,6 +36,20 @@ export function FormulaBox({ children }: { children: string }) {
     <p dir="ltr" className="num rounded-xl bg-[var(--surface-alt)] px-3 py-2 text-left text-sm text-[var(--dim)] ring-1 ring-[var(--border)]">
       {children}
     </p>
+  );
+}
+
+/** Numbered worked steps with the user's values substituted in. */
+export function StepsBox({ steps }: { steps: string[] }) {
+  const { t } = useT();
+  if (steps.length === 0) return null;
+  return (
+    <div className="rounded-xl bg-[var(--surface-alt)] px-3 py-2 ring-1 ring-[var(--border)]">
+      <p className="mb-1 text-sm font-bold text-[var(--text)]">{t("خطوات الحساب")}</p>
+      <ol dir="ltr" className="num list-decimal space-y-0.5 ps-5 text-left text-sm text-[var(--dim)]">
+        {steps.map((s, i) => <li key={i}>{s}</li>)}
+      </ol>
+    </div>
   );
 }
 
@@ -121,7 +135,8 @@ export function AngleField({
     touch();
     if (unit === "dms") {
       const v = [nd, nm, ns].map(parseNum);
-      onChange(v.every(Number.isFinite) ? dmsToDecimal(v[0] ?? 0, v[1] ?? 0, v[2] ?? 0) : NaN);
+      onChange(isValidDMS(v[0] ?? NaN, v[1] ?? NaN, v[2] ?? NaN)
+        ? dmsToDecimal(v[0] ?? 0, v[1] ?? 0, v[2] ?? 0) : NaN);
     } else {
       onChange(parseNum(ndec));
     }
