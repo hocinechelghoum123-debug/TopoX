@@ -35,6 +35,9 @@ export interface PointRow {
   e: number; n: number; z: number | null;
   code: string | null; layer: string | null;
   source: string | null; accuracy: number | null;
+  /** Free-text point description (field GPS captures); optional so
+   *  stores/backups written before it existed stay valid. */
+  description?: string | null;
 }
 export interface NoteRow {
   id: number; title: string; body: string; projectId: number | null;

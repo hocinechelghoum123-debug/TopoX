@@ -245,6 +245,7 @@ export const api = {
     projectId: number; name: string; e: number; n: number;
     z: number | null; code?: string | null; layer?: string | null;
     source?: string | null; accuracy?: number | null;
+    description?: string | null;
   }) {
     const db = store();
     const name = required(args.name, "اسم النقطة مطلوب");
@@ -253,6 +254,7 @@ export const api = {
       id, projectId: args.projectId, name, e: args.e, n: args.n, z: args.z,
       code: args.code ?? null, layer: args.layer ?? null,
       source: args.source ?? "manual", accuracy: args.accuracy ?? null,
+      description: args.description?.trim() ? args.description.trim().slice(0, 500) : null,
     });
     logProjectEvent(db, args.projectId, "point-added", name);
     saveStore();
@@ -272,6 +274,7 @@ export const api = {
     points: {
       name: string; e: number; n: number; z: number | null;
       code?: string | null; layer?: string | null;
+      description?: string | null;
     }[];
   }) {
     const db = store();
@@ -299,6 +302,7 @@ export const api = {
         e: p.e, n: p.n, z: p.z,
         code: p.code ?? null, layer: p.layer ?? null,
         source: args.source ?? "dxf", accuracy: null,
+        description: p.description?.trim() ? p.description.trim().slice(0, 500) : null,
       });
     }
     logProjectEvent(db, projectId, "points-imported", String(args.points.length));
@@ -1022,6 +1026,7 @@ export const api = {
       layer: typeof r.layer === "string" ? r.layer : null,
       source: typeof r.source === "string" ? r.source : null,
       accuracy: typeof r.accuracy === "number" ? r.accuracy : null,
+      description: typeof r.description === "string" ? r.description : null,
     }));
     db.notes = rows("notes").map((r) => ({
       id: idOf(r), title: str(r.title, "ملاحظة"), body: str(r.body),

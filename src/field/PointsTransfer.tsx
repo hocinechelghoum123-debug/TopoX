@@ -87,6 +87,7 @@ export function PointsImportPanel({ state, project }: { state: State; project: P
         source: args.source,
         points: args.points.slice(0, 5000).map((p) => ({
           name: p.name, e: p.e, n: p.n, z: p.z, code: p.code,
+          description: p.description ?? null,
           layer: args.source === "kml" ? "KML" : null,
         })),
       }),

@@ -1,7 +1,7 @@
 // Split from App.tsx (P0 modularisation) — behaviour unchanged.
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Copy, Download, FileSpreadsheet, History, ImagePlus, MapPin, Paperclip, Pencil, Plus, Users } from "lucide-react";
+import { Copy, Download, FileSpreadsheet, History, ImagePlus, MapPin, Paperclip, Pencil, Plus, Satellite, Users } from "lucide-react";
 import { api } from "../api";
 import { useT } from "../i18n";
 import { STATUS_LABELS, downloadText, fmt, formatDate, formatDateTime, mergePrefs, parseNum, pointsCsv, todayStr, type Client, type Note, type Project, type State } from "../lib";
@@ -448,6 +448,7 @@ export function ProjectDetail({ state, id, go }: { state: State; id: number; go:
                     <span className="num min-w-0 flex-1 text-sm">
                       {coordText}
                       {p.z !== null && <> • Z {fmt(p.z, dec)}</>}
+                      {p.description ? <span className="block truncate font-sans text-[var(--dim)]">{p.description}</span> : null}
                     </span>
                     <button
                       type="button"
@@ -494,6 +495,30 @@ export function ProjectDetail({ state, id, go }: { state: State; id: number; go:
             </div>
           </form>
         </Card>
+
+        <button
+          type="button"
+          onClick={() => go({ kind: "field", projectId: project.id })}
+          aria-label={t3(L("الرفع الميداني GPS لهذا المشروع", "Levé terrain GPS de ce projet", "Field GPS for this project"))}
+          className="flex w-full items-center gap-3 card-premium lift rounded-[var(--radius-lg)] bg-[var(--navy)] p-3.5 text-start text-[var(--on-navy)] active:scale-[0.99] sm:p-4"
+          style={{ borderBottom: "4px solid #F5C400" }}
+        >
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-[var(--accent)]">
+            <Satellite size={26} aria-hidden />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[17px] font-bold leading-snug">
+              {t3(L("الرفع الميداني GPS", "Levé terrain GPS", "Field surveying GPS"))}
+            </span>
+            <span className="mt-0.5 block text-sm leading-relaxed text-[var(--on-navy)]/80">
+              {t3(L(
+                "التقط نقاطاً بموقع جهازك الحقيقي داخل هذا المشروع، حتى دون تغطية",
+                "Capturez des points avec la position réelle de l'appareil dans ce projet, même sans réseau",
+                "Capture points with your real device position into this project, even with no coverage",
+              ))}
+            </span>
+          </span>
+        </button>
 
         <PointsImportPanel state={state} project={project} />
 

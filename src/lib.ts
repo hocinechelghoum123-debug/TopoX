@@ -926,11 +926,11 @@ export function downloadText(filename: string, content: string, type = "text/pla
 }
 
 export function pointsCsv(points: SurveyPoint[]): string {
-  const esc = (v: string) => (v.includes(",") ? `"${v.replace(/"/g, '""')}"` : v);
-  const rows = ["name,E,N,Z,code,layer,source,accuracy"];
+  const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const rows = ["name,E,N,Z,code,layer,source,accuracy,description"];
   for (const p of points) {
     rows.push(
-      `${esc(p.name)},${p.e},${p.n},${p.z ?? ""},${esc(p.code ?? "")},${esc(p.layer ?? "")},${esc(p.source ?? "")},${p.accuracy ?? ""}`,
+      `${esc(p.name)},${p.e},${p.n},${p.z ?? ""},${esc(p.code ?? "")},${esc(p.layer ?? "")},${esc(p.source ?? "")},${p.accuracy ?? ""},${esc(p.description ?? "")}`,
     );
   }
   return rows.join("\n");

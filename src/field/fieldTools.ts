@@ -11,6 +11,7 @@ export interface ImportedPoint {
   n: number;
   z: number | null;
   code: string | null;
+  description?: string | null;
 }
 
 export type PointOrder = "auto" | "PENZ" | "PNEZ" | "ENZ" | "NEZ";
@@ -50,19 +51,20 @@ function splitLine(line: string): string[] {
   return line.split(/\s+/).filter(Boolean);
 }
 
-const HEADER_ALIASES: Record<string, "name" | "e" | "n" | "z" | "code"> = {
+const HEADER_ALIASES: Record<string, "name" | "e" | "n" | "z" | "code" | "description"> = {
   name: "name", point: "name", pt: "name", id: "name", nom: "name",
   "الاسم": "name", "النقطة": "name",
   e: "e", x: "e", easting: "e", east: "e", "شرق": "e",
   n: "n", y: "n", northing: "n", north: "n", "شمال": "n",
   z: "z", h: "z", elev: "z", elevation: "z", altitude: "z", rl: "z",
   "المنسوب": "z",
-  code: "code", layer: "code", desc: "code", description: "code",
-  "الرمز": "code",
+  code: "code", layer: "code",
+  desc: "description", description: "description", note: "description",
+  "الرمز": "code", "الوصف": "description",
 };
 
-function headerMap(tokens: string[]): Map<number, "name" | "e" | "n" | "z" | "code"> | null {
-  const map = new Map<number, "name" | "e" | "n" | "z" | "code">();
+function headerMap(tokens: string[]): Map<number, "name" | "e" | "n" | "z" | "code" | "description"> | null {
+  const map = new Map<number, "name" | "e" | "n" | "z" | "code" | "description">();
   tokens.forEach((token, i) => {
     const key = token.trim().toLowerCase().replace(/[()]/g, "").split(/\s+/)[0] ?? "";
     const field = HEADER_ALIASES[key];
@@ -85,7 +87,7 @@ export function parsePointText(text: string, order: PointOrder = "auto"): Import
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#") && !l.startsWith("//"));
   const out: ImportedPoint[] = [];
-  let header: Map<number, "name" | "e" | "n" | "z" | "code"> | null = null;
+  let header: Map<number, "name" | "e" | "n" | "z" | "code" | "description"> | null = null;
 
   lines.forEach((line, lineIndex) => {
     const tokens = splitLine(line);
@@ -108,10 +110,12 @@ export function parsePointText(text: string, order: PointOrder = "auto"): Import
       if (!Number.isFinite(e) || !Number.isFinite(n)) return;
       const zRaw = get("z");
       const z = zRaw !== undefined && isNumberToken(zRaw) ? parseTokenNumber(zRaw) : null;
+      const description = get("description")?.slice(0, 500) || null;
       out.push({
         name: (get("name") || `P${out.length + 1}`).slice(0, 40),
         e, n, z,
         code: get("code")?.slice(0, 40) || null,
+        ...(description ? { description } : {}),
       });
       return;
     }

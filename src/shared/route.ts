@@ -24,4 +24,5 @@ export type Route =
   | { kind: "learn" }
   | { kind: "converter" }
   | { kind: "simulator"; device: "level" | "total-station" }
-  | { kind: "planfiles"; libraryId?: number };
+  | { kind: "planfiles"; libraryId?: number }
+  | { kind: "field"; projectId?: number };

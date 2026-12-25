@@ -1,6 +1,6 @@
 // Split from App.tsx (P0 modularisation) — behaviour unchanged.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, Bell, CircleHelp, Crown, Lock, PenLine, Plus, Settings as SettingsIcon, Upload, X } from "lucide-react";
+import { AlertTriangle, Bell, CircleHelp, Crown, Lock, PenLine, Plus, Satellite, Settings as SettingsIcon, Upload, X } from "lucide-react";
 import { DxfPlanArt, EquipmentArt, NotebookArt, QuantitiesArt, SurveyGlyph, SurveyorCaseArt, type SurveyGlyphKind } from "../HomeArt";
 import { useT, type Lang } from "../i18n";
 import { daysUntil, formatDate, formatDateTime, mergePrefs, proFeaturesLocked, todayStr, type Project, type State } from "../lib";
@@ -11,6 +11,7 @@ import { ProjectCard, ProjectForm } from "../projects/Projects";
 import type { Route } from "../shared/route";
 import { OnlineBadge } from "../shared/offline";
 import { TopoxWordmark } from "../brand/Logo";
+import { L, useTri } from "../field/tri";
 
 function TrialBadge({ state, onOpen }: { state: State; onOpen: () => void }) {
   const { t } = useT();
@@ -122,6 +123,7 @@ function HelpSheet({ onClose, go }: { onClose: () => void; go: (r: Route) => voi
 
 export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route) => void; onChangeLang: (lang: Lang) => void }) {
   const { t, lang } = useT();
+  const t3 = useTri();
   const [projectForm, setProjectForm] = useState<Project | "new" | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const hour = new Date().getHours();
@@ -321,6 +323,31 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
           </span>
         </span>
         <Upload size={24} aria-hidden className="shrink-0 text-[var(--accent)]" />
+      </button>
+
+      {/* Field GPS strip */}
+      <button
+        type="button"
+        onClick={() => go({ kind: "field" })}
+        aria-label={t3(L("الرفع الميداني GPS", "Levé terrain GPS", "Field surveying GPS"))}
+        className="mt-3.5 flex w-full items-center gap-3 card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] p-3.5 text-start ring-1 ring-[var(--border)] active:scale-[0.99] sm:p-4"
+        style={{ borderBottom: "4px solid #F5C400" }}
+      >
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--navy)] text-[var(--accent)]">
+          <Satellite size={26} aria-hidden />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[17px] font-bold leading-snug">
+            {t3(L("الرفع الميداني GPS", "Levé terrain GPS", "Field surveying GPS"))}
+          </span>
+          <span className="mt-0.5 block text-sm leading-relaxed text-[var(--dim)]">
+            {t3(L(
+              "موقع حقيقي، حفظ نقاط بالمشروع، خريطة دون اتصال",
+              "Position réelle, points par projet, carte hors ligne",
+              "Real position, points by project, offline map",
+            ))}
+          </span>
+        </span>
       </button>
 
       {/* Clients strip */}
