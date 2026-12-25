@@ -268,32 +268,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
       <SubscriptionBanner state={state} onOpen={() => go({ kind: "subscription" })} />
       <ReminderBanner state={state} go={go} />
 
-      {/* Dashboard statistics: live counts from the user's own data. */}
-      <section aria-label={t("نظرة سريعة")} className="mt-5">
-        <h2 className="mb-2.5 text-lg font-bold">{t("نظرة سريعة")}</h2>
-        <div className="grid grid-cols-4 gap-2.5 sm:gap-3.5">
-          {[
-            { label: t("المشاريع"), value: state.projects.length, route: { kind: "home" } as Route },
-            { label: t("النقاط"), value: state.points.length, route: { kind: "home" } as Route },
-            { label: t("التقارير"), value: state.calculations.length, route: { kind: "reports" } as Route },
-            { label: t("العملاء"), value: state.clients.length, route: { kind: "clients" } as Route },
-          ].map((stat) => (
-            <button
-              key={stat.label}
-              type="button"
-              onClick={() => go(stat.route)}
-              aria-label={`${stat.label}: ${stat.value}`}
-              className="card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] px-2 py-3.5 text-center ring-1 ring-[var(--border)] active:scale-[0.97] sm:py-4"
-            >
-              <span className="num block text-[22px] font-bold leading-none text-[var(--navy-2)] sm:text-[26px]">{stat.value}</span>
-              <span className="mt-1.5 block truncate text-[12px] font-semibold text-[var(--dim)] sm:text-[13px]">{stat.label}</span>
-              <span aria-hidden className="mx-auto mt-2 block h-1 w-7 rounded-full bg-[var(--accent)]" />
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <h2 className="mb-2.5 mt-7 text-lg font-bold">{t("وصول سريع")}</h2>
+      <h2 className="mb-2.5 mt-5 text-lg font-bold">{t("وصول سريع")}</h2>
       {/* 2×2 illustrated tool cards (4 across on desktop) */}
       <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         {tools.map((tool) => (
