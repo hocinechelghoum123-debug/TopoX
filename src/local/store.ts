@@ -244,6 +244,16 @@ export async function putBlob(key: string, blob: Blob): Promise<void> {
   await idbTx("readwrite", (s) => s.put(blob, key));
 }
 
+/** Stored file bytes, or null when missing/unavailable. */
+export async function getBlob(key: string | null | undefined): Promise<Blob | null> {
+  if (!key) return null;
+  try {
+    return (await idbTx<Blob | undefined>("readonly", (s) => s.get(key))) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function deleteBlob(key: string | null | undefined): Promise<void> {
   if (!key) return;
   urlCache.delete(key);

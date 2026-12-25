@@ -19,6 +19,7 @@ AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
   Cloud, Slash, Scissors, Expand, Slice, CornerUpRight, RefreshCw, List, Hash, Gauge, CircleDot, Diameter,
   Radius, Baseline, AudioLines, FolderOpen, } from "lucide-react";
 import { api } from "../api";
+import { deleteBlob, getBlob, putBlob } from "../local/store";
 
 import { FIELDS } from "../shared/state";
 import { useT } from "../i18n";
@@ -164,7 +165,16 @@ function fitEntities(
 // ----- Recent CAD files + plan note pins (on-device) -----
 const RECENT_KEY = "topox-recent-cad-v1";
 const NOTES_KEY = "topox-cad-notes-v1";
-interface RecentFile { name: string; size: number; at: string; libraryId?: number }
+interface RecentFile {
+  name: string; size: number; at: string; libraryId?: number;
+  /** IndexedDB key of the original file bytes, kept on-device so a
+   * tap on the recent entry reopens it directly (original DWG is
+   * stored and reconverted, never the huge converted DXF). */
+  blobKey?: string;
+}
+/** Deterministic per-name key: the recent list is deduped by name,
+ * so re-opening a newer copy simply replaces the stored bytes. */
+const recentBlobKey = (name: string) => `recent-cad/${name}`;
 interface NotePin { id: string; e: number; n: number; text: string; at: string }
 
 function loadRecent(): RecentFile[] {
@@ -175,7 +185,12 @@ function loadRecent(): RecentFile[] {
         !!r && typeof r === "object"
         && typeof (r as RecentFile).name === "string"
         && typeof (r as RecentFile).size === "number"
-        && typeof (r as RecentFile).at === "string").slice(0, 8);
+        && typeof (r as RecentFile).at === "string")
+        .map((r) => ({
+          name: r.name, size: r.size, at: r.at,
+          libraryId: typeof r.libraryId === "number" ? r.libraryId : undefined,
+          blobKey: typeof r.blobKey === "string" ? r.blobKey : undefined,
+        })).slice(0, 8);
     }
   } catch { /* storage unavailable */ }
   return [];
@@ -296,6 +311,11 @@ export function DxfScreen({
   // note pins, found-text highlight, saved-measurement feedback.
   const [space, setSpace] = useState<string>("model");
   const [recent, setRecent] = useState<RecentFile[]>(loadRecent);
+  // Honest, customer-facing note about keeping a file on-device
+  // (pick-once prompt for old entries, storage-full warning).
+  const [recentNotice, setRecentNotice] = useState("");
+  // Original file awaiting on-device storage once it opens OK.
+  const pendingStoreRef = useRef<{ name: string; file: File; alreadyStored: boolean } | null>(null);
   // FastView-style home + reader chrome state.
   const [homeTab, setHomeTab] = useState<"recent" | "favorites" | "drawings">("recent");
   const [favorites, setFavorites] = useState<string[]>(loadFavorites);
@@ -679,19 +699,55 @@ export function DxfScreen({
     setShapes(loadMarkup(name));
     setSelectedShapeId(null);
     setView(fitView(parsed, aspectRef.current));
-    // Recent-files list (fast reopen): name/size/date of every file
-    // that actually opened, newest first.
+    // Recent-files list (fast reopen): every file that actually
+    // opened, newest first, with its original bytes kept in
+    // IndexedDB so tapping the entry reopens it directly.
     const meta = metaRef.current;
     if (meta && meta.size > 0) {
+      const pending = pendingStoreRef.current?.name === meta.name
+        ? pendingStoreRef.current : null;
+      pendingStoreRef.current = null;
+      const key = recentBlobKey(meta.name);
       setRecent((prev) => {
+        const old = prev.find((r) => r.name === meta.name);
         const entry: RecentFile = {
           name: meta.name, size: meta.size, at: new Date().toISOString(),
-          libraryId: prev.find((r) => r.name === meta.name)?.libraryId,
+          libraryId: old?.libraryId,
+          blobKey: pending?.alreadyStored || old?.blobKey === key ? key : old?.blobKey,
         };
         const next = [entry, ...prev.filter((r) => r.name !== meta.name)].slice(0, 8);
         saveRecent(next);
+        // Bytes of entries pushed out of the list are dropped too.
+        for (const evicted of prev) {
+          if (evicted.blobKey && !next.some((r) => r.blobKey === evicted.blobKey)) {
+            void deleteBlob(evicted.blobKey);
+          }
+        }
         return next;
       });
+      if (pending && !pending.alreadyStored) {
+        // Store the ORIGINAL file (a 26 MB DWG, not its ~221 MB
+        // converted DXF); reopening reconverts. Fire-and-forget so
+        // opening never waits on storage; failure is said out loud.
+        void putBlob(key, pending.file).then(() => {
+          setRecent((prev) => {
+            if (!prev.some((r) => r.name === meta.name)) {
+              void deleteBlob(key); // list was cleared meanwhile
+              return prev;
+            }
+            const next = prev.map((r) =>
+              r.name === meta.name ? { ...r, blobKey: key } : r);
+            saveRecent(next);
+            return next;
+          });
+        }).catch(() => {
+          setRecentNotice(t3(L(
+            `تعذّر حفظ «${meta.name}» على الجهاز (مساحة التخزين ممتلئة)، لذا ستختاره من الجهاز في المرة القادمة.`,
+            `Impossible de conserver « ${meta.name} » sur l'appareil (stockage plein) ; vous le choisirez depuis l'appareil la prochaine fois.`,
+            `Could not keep "${meta.name}" on this device (storage full), so you will pick it from the device next time.`,
+          )));
+        });
+      }
     }
     setNewName(name.replace(/\.(dxf|dwg)$/i, ""));
   };
@@ -804,13 +860,14 @@ export function DxfScreen({
     return withGuidance(t("تعذّر تحويل هذا الـDWG: قد يكون تالفاً أو من إصدار أحدث مما يدعمه المحوّل. احفظه من AutoCAD أو Covadis بصيغة DXF وحاول مرة أخرى."));
   };
 
-  const readFile = async (file: File) => {
+  const readFile = async (file: File, alreadyStored = false) => {
     // No silent path: whatever happens, the user sees a stage, the
     // opened drawing, or an explicit error naming the file.
     try {
       cancelRef.current = false;
       setParsePct(null);
       metaRef.current = { name: file.name, size: file.size };
+      pendingStoreRef.current = { name: file.name, file, alreadyStored };
       setError("");
       setConverted(null);
       clearWorkerDxf();
@@ -942,14 +999,15 @@ export function DxfScreen({
 
   // Shared by both file inputs: react visibly the instant `change`
   // fires, before a single byte is read or converted.
-  const onPick = (file: File | undefined) => {
+  const onPick = (file: File | undefined, alreadyStored = false) => {
     if (!file) {
       log(t("أُلغي اختيار الملف أو لم يُختر ملف"));
       return;
     }
+    setRecentNotice("");
     setPicked({ name: file.name, sizeMb: formatMb(file.size), type: file.type || "—" });
     log(`${t("تم اختيار الملف")}: ${file.name} · ${formatMb(file.size)} MB · type=${file.type || "—"}`);
-    if (!parsing && !converting) void readFile(file);
+    if (!parsing && !converting) void readFile(file, alreadyStored);
   };
 
   const cancelWork = () => {
@@ -1492,18 +1550,38 @@ export function DxfScreen({
         || item.name === entry.name.replace(/\.dwg$/i, ".dxf")))
     ?? null;
   const reopenRecent = async (entry: RecentFile) => {
-    const item = recentLibraryItem(entry);
-    if (!item?.url) return;
-    try {
-      const response = await fetch(item.url);
-      if (!response.ok) throw new Error(String(response.status));
-      const blob = await response.blob();
-      onPick(new File([blob], item.name, { type: blob.type }));
-    } catch {
-      setError(tk("تعذّرت إعادة فتح {name} من المكتبة. اختره من الجهاز مرة أخرى.", { name: entry.name }));
+    if (parsing || converting) return;
+    // 1) Bytes kept on-device: reopen directly (loading % shows).
+    const stored = await getBlob(entry.blobKey ?? recentBlobKey(entry.name));
+    if (stored && stored.size > 0) {
+      onPick(new File([stored], entry.name, { type: stored.type }), true);
+      return;
     }
+    // 2) Saved in the library: reopen from there.
+    const item = recentLibraryItem(entry);
+    if (item?.url) {
+      try {
+        const response = await fetch(item.url);
+        if (!response.ok) throw new Error(String(response.status));
+        const blob = await response.blob();
+        onPick(new File([blob], item.name, { type: blob.type }), true);
+        return;
+      } catch {
+        setError(tk("تعذّرت إعادة فتح {name} من المكتبة. اختره من الجهاز مرة أخرى.", { name: entry.name }));
+        return;
+      }
+    }
+    // 3) Old entry without stored bytes: say so and open the picker
+    // once — after this pick it is kept on-device and opens by tap.
+    setRecentNotice(t3(L(
+      `اختر «${entry.name}» من الجهاز مرة واحدة، وبعدها سيُفتح مباشرة عند الضغط عليه.`,
+      `Choisissez « ${entry.name} » depuis l'appareil une seule fois ; ensuite il s'ouvrira directement au toucher.`,
+      `Pick "${entry.name}" from your device once; after that it will open directly when you tap it.`,
+    )));
+    fileRef.current?.click();
   };
   const clearRecent = () => {
+    for (const entry of recent) void deleteBlob(entry.blobKey);
     setRecent([]);
     saveRecent([]);
   };
@@ -2063,6 +2141,11 @@ ${all.join(", ")}`, currentLayer)?.trim();
           </div>
         )}
 
+        {recentNotice && (
+          <p role="status" className="rounded-xl bg-[var(--accent)]/15 px-3 py-2 font-bold text-[var(--accent-ink)]">
+            {recentNotice}
+          </p>
+        )}
         {!drawing && (
           <Card className="!p-0 overflow-hidden">
             <div role="tablist" aria-label={t3(L("ملفات المخططات", "Fichiers de plans", "Drawing files"))}
@@ -2094,23 +2177,28 @@ ${all.join(", ")}`, currentLayer)?.trim();
                     .filter((entry) => homeTab === "recent" || favorites.includes(entry.name))
                     .map((entry) => ({
                       name: entry.name, size: entry.size, at: entry.at,
-                      source: recentLibraryItem(entry)
-                        ? t3(L("المكتبة", "Bibliothèque", "Library"))
-                        : t3(L("الجهاز", "Appareil", "Device")),
+                      source: entry.blobKey
+                        ? t3(L("محفوظ على الجهاز", "Conservé sur l'appareil", "Kept on device"))
+                        : recentLibraryItem(entry)
+                          ? t3(L("المكتبة", "Bibliothèque", "Library"))
+                          : t3(L("الجهاز", "Appareil", "Device")),
                       entry: entry as RecentFile | null, item: null,
                     }))
               ).map((row) => {
                 const fav = favorites.includes(row.name);
-                const canOpen = row.entry ? Boolean(recentLibraryItem(row.entry)) : Boolean(row.item?.hasFile && row.item?.url);
+                const openRow = () => void reopenRecent(
+                  row.entry ?? { name: row.name, size: row.size, at: row.at, libraryId: row.item?.id });
                 return (
                   <li key={`${row.name}-${row.at}`} className="flex items-center gap-2 px-3 py-2.5">
                     <FolderOpen size={22} aria-hidden className="shrink-0 text-[#0B5D3B]" />
-                    <span className="min-w-0 flex-1">
+                    <button type="button" onClick={openRow}
+                      aria-label={`${t("فتح")} ${row.name}`}
+                      className="min-w-0 flex-1 text-start active:scale-[0.99]">
                       <span className="num block truncate font-bold">{row.name}</span>
                       <span className="num block text-xs text-[var(--dim)]">
                         {formatDateTime(lang, row.at)}{row.size ? ` · ${formatMb(row.size)} MB` : ""} · {row.source}
                       </span>
-                    </span>
+                    </button>
                     <button type="button" aria-pressed={fav}
                       aria-label={`${t3(L("مفضلة", "Favori", "Favorite"))} ${row.name}`}
                       onClick={() => setFavorites((prev) => {
@@ -2121,20 +2209,12 @@ ${all.join(", ")}`, currentLayer)?.trim();
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95">
                       <Star size={20} aria-hidden className={fav ? "fill-[#F5C400] text-[#b45309]" : "text-[var(--dim)]"} />
                     </button>
-                    {canOpen ? (
-                      <button type="button"
-                        onClick={() => void reopenRecent(row.entry ?? { name: row.name, size: row.size, at: row.at, libraryId: row.item?.id })}
-                        aria-label={`${t("فتح")} ${row.name}`}
-                        className="flex h-11 shrink-0 items-center rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] active:scale-95">
-                        {t("فتح")}
-                      </button>
-                    ) : (
-                      <label htmlFor="topox-cad-file" onClick={() => log(t("فتح منتقي الملفات"))}
-                        aria-label={`${t("اختر من الجهاز")} ${row.name}`}
-                        className="flex h-11 shrink-0 cursor-pointer items-center rounded-full px-4 font-bold ring-1 ring-[var(--border)] active:scale-95">
-                        {t("من الجهاز")}
-                      </label>
-                    )}
+                    <button type="button"
+                      onClick={openRow}
+                      aria-label={`${t("فتح")} ${row.name}`}
+                      className="flex h-11 shrink-0 items-center rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] active:scale-95">
+                      {t("فتح")}
+                    </button>
                   </li>
                 );
               })}
@@ -2174,36 +2254,31 @@ ${all.join(", ")}`, currentLayer)?.trim();
                       <span className="flex items-center gap-1 text-xs text-[var(--dim)]">
                         <Clock size={13} aria-hidden />
                         <span className="num">{formatMb(entry.size)} MB · {formatDateTime(lang, entry.at)}</span>
-                        {item
-                          ? <span className="font-semibold text-[var(--success)]">· {t("محفوظ في المكتبة")}</span>
-                          : <span>· {t("غير محفوظ في المكتبة")}</span>}
+                        {entry.blobKey
+                          ? <span className="font-semibold text-[var(--success)]">· {t3(L("محفوظ على الجهاز", "Conservé sur l'appareil", "Kept on device"))}</span>
+                          : item
+                            ? <span className="font-semibold text-[var(--success)]">· {t("محفوظ في المكتبة")}</span>
+                            : <span>· {t("غير محفوظ في المكتبة")}</span>}
                       </span>
                     </span>
-                    {item ? (
-                      <button
-                        type="button"
-                        onClick={() => void reopenRecent(entry)}
-                        aria-label={`${t("إعادة فتح")} ${entry.name}`}
-                        className="flex h-11 shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] active:scale-95"
-                      >
-                        {t("فتح")}
-                      </button>
-                    ) : (
-                      <label
-                        htmlFor="topox-cad-file"
-                        onClick={() => log(t("فتح منتقي الملفات"))}
-                        aria-label={`${t("اختر من الجهاز")} ${entry.name}`}
-                        className="flex h-11 shrink-0 cursor-pointer items-center gap-1 rounded-full px-4 font-bold ring-1 ring-[var(--border)] active:scale-95"
-                      >
-                        {t("من الجهاز")}
-                      </label>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => void reopenRecent(entry)}
+                      aria-label={`${t("إعادة فتح")} ${entry.name}`}
+                      className="flex h-11 shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] active:scale-95"
+                    >
+                      {t("فتح")}
+                    </button>
                   </li>
                 );
               })}
             </ul>
             <p className="mt-1 text-xs text-[var(--dim)]">
-              {t("الملف المحفوظ في المكتبة يُعاد فتحه مباشرة؛ غير المحفوظ تختاره من الجهاز.")}
+              {t3(L(
+                "الملف المحفوظ على الجهاز أو في المكتبة يُفتح مباشرة عند الضغط عليه.",
+                "Un fichier conservé sur l'appareil ou dans la bibliothèque s'ouvre directement au toucher.",
+                "A file kept on the device or in the library opens directly when tapped.",
+              ))}
             </p>
           </Card>
         )}
