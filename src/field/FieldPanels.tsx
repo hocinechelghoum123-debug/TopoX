@@ -22,6 +22,7 @@ import {
   PrimaryButton, inputClass, numInputClass,
 } from "../ui";
 import { prepareUpload, type PreparedUpload } from "../shared/files";
+import { useObjectUrl } from "../shared/useObjectUrl";
 import { useInvalidate } from "../shared/state";
 import { downloadReportsPdf, type PdfPrintProfile } from "../export/pdf";
 import { L, tri, useTri, type Tri } from "./tri";
@@ -62,7 +63,8 @@ function PhotoPicker({
   removed: boolean;
 }) {
   const t3 = useTri();
-  const preview = file ? URL.createObjectURL(file) : (!removed ? existingUrl : null);
+  const fileUrl = useObjectUrl(file);
+  const preview = fileUrl ?? (!removed ? existingUrl : null);
   return (
     <div>
       <p className="mb-1.5 text-sm font-bold">{label}</p>
@@ -498,9 +500,9 @@ function SiteNoteForm({
         : t3(L("تعذّر حفظ ملاحظة الموقع، حاول مرة أخرى.", "Enregistrement impossible, réessayez.", "Could not save the site note, try again."))),
   });
 
-  const audioPreview = audioFile
-    ? URL.createObjectURL(audioFile)
-    : (!removeAudio ? note?.audioUrl ?? null : null);
+  const audioFileUrl = useObjectUrl(audioFile);
+  const audioPreview = audioFileUrl
+    ?? (!removeAudio ? note?.audioUrl ?? null : null);
 
   return (
     <Modal

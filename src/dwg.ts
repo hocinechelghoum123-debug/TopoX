@@ -39,6 +39,34 @@ const LIBREDWG_BASES = [
   "https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.10.0",
   "https://unpkg.com/@mlightcad/libredwg-web@0.10.0",
 ];
+// SHA-384 of the pinned 0.10.0 files (verified identical on both
+// mirrors, 2026-12-25). Dynamic import() has no SRI attribute, so the
+// bytes are fetched, hash-checked, and only then executed — a CDN
+// compromise cannot silently swap the converter code or wasm.
+const LIBREDWG_SHA384 = {
+  dist: "gxXaeMArh2awp3ZaKe6mVmOs1sM0D1JJNgX0M6YBdLA7Ovh7kks7D6WMAWxjxLc9",
+  glue: "7RhzzQfrUqap2XtgVDJAEFy0GUojuuotZ8uqDGHi9e6gxev9VNoS8bKPfqaNe7dY",
+  wasm: "sJRENxbcwelFRVD5oVlhaWX+IvUm8f2o+67EcFjhH6ur3OPyHsFBsbpt4IUKdNJs",
+} as const;
+
+async function sha384Base64(bytes: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-384", bytes);
+  let binary = "";
+  for (const byte of new Uint8Array(digest)) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+async function fetchVerified(
+  url: string, expectedSha384: string, signal: AbortSignal,
+): Promise<ArrayBuffer> {
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+  const bytes = await response.arrayBuffer();
+  if ((await sha384Base64(bytes)) !== expectedSha384) {
+    throw new Error(`integrity check failed for ${url}`);
+  }
+  return bytes;
+}
 
 export type DwgErrorCode =
   | "not-dwg"
@@ -171,16 +199,22 @@ async function loadFromBase(base: string, log: DwgLog): Promise<LibreDwgLike> {
   try {
     // Variable specifier: the bundler must not try to bundle the CDN
     // module (see header note); the browser loads it at runtime.
-    const [mod, wasmResponse] = await Promise.all([
-      withTimeout(
-        import(/* @vite-ignore */ `${base}/dist/libredwg-web.js`) as Promise<LibreDwgModule>,
-        LOAD_TIMEOUT_MS, `${host} module`,
-      ),
-      fetch(`${base}/wasm/libredwg-web.wasm`, { signal: controller.signal }),
-    ]);
-    if (!wasmResponse.ok) throw new Error(`wasm HTTP ${wasmResponse.status}`);
-    const wasmBinary = await withTimeout(
-      wasmResponse.arrayBuffer(), LOAD_TIMEOUT_MS, `${host} wasm download`,
+    const [distBytes, glueBytes, wasmBinary] = await withTimeout(Promise.all([
+      fetchVerified(`${base}/dist/libredwg-web.js`, LIBREDWG_SHA384.dist, controller.signal),
+      fetchVerified(`${base}/wasm/libredwg-web.js`, LIBREDWG_SHA384.glue, controller.signal),
+      fetchVerified(`${base}/wasm/libredwg-web.wasm`, LIBREDWG_SHA384.wasm, controller.signal),
+    ]), LOAD_TIMEOUT_MS, `${host} engine download`);
+    // dist imports the glue via a relative specifier; point it at the
+    // verified glue bytes (blob URL) so no unverified code executes.
+    const glueUrl = URL.createObjectURL(
+      new Blob([glueBytes], { type: "text/javascript" }));
+    const distSource = new TextDecoder().decode(distBytes)
+      .split("../wasm/libredwg-web.js").join(glueUrl);
+    const distUrl = URL.createObjectURL(
+      new Blob([distSource], { type: "text/javascript" }));
+    const mod = await withTimeout(
+      import(/* @vite-ignore */ distUrl) as Promise<LibreDwgModule>,
+      LOAD_TIMEOUT_MS, `${host} module`,
     );
     log(`engine(main): wasm downloaded (${formatMb(wasmBinary.byteLength)} MB), instantiating…`);
     const instance = await withTimeout(
@@ -277,20 +311,39 @@ function withTimeout(promise, ms, label) {
       setTimeout(() => reject(new Error(label + " timed out after " + Math.round(ms / 1000) + "s")), ms)),
   ]);
 }
+const SHA384 = ${JSON.stringify(LIBREDWG_SHA384)};
+async function sha384Base64(bytes) {
+  const digest = await crypto.subtle.digest("SHA-384", bytes);
+  let binary = "";
+  for (const byte of new Uint8Array(digest)) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+async function fetchVerified(url, expected, signal) {
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error("HTTP " + response.status + " for " + url);
+  const bytes = await response.arrayBuffer();
+  if ((await sha384Base64(bytes)) !== expected) {
+    throw new Error("integrity check failed for " + url);
+  }
+  return bytes;
+}
 async function loadFromBase(base) {
   const host = hostLabel(base);
   log("engine(worker): loading module + wasm from " + host + "…");
   const controller = new AbortController();
   const abortTimer = setTimeout(() => controller.abort(), ${LOAD_TIMEOUT_MS});
   try {
-    const pair = await Promise.all([
-      withTimeout(import(base + "/dist/libredwg-web.js"), ${LOAD_TIMEOUT_MS}, host + " module"),
-      fetch(base + "/wasm/libredwg-web.wasm", { signal: controller.signal }),
-    ]);
-    const mod = pair[0];
-    const res = pair[1];
-    if (!res.ok) throw new Error("wasm HTTP " + res.status);
-    const bin = await withTimeout(res.arrayBuffer(), ${LOAD_TIMEOUT_MS}, host + " wasm download");
+    const parts = await withTimeout(Promise.all([
+      fetchVerified(base + "/dist/libredwg-web.js", SHA384.dist, controller.signal),
+      fetchVerified(base + "/wasm/libredwg-web.js", SHA384.glue, controller.signal),
+      fetchVerified(base + "/wasm/libredwg-web.wasm", SHA384.wasm, controller.signal),
+    ]), ${LOAD_TIMEOUT_MS}, host + " engine download");
+    const glueUrl = URL.createObjectURL(new Blob([parts[1]], { type: "text/javascript" }));
+    const distSource = new TextDecoder().decode(parts[0])
+      .split("../wasm/libredwg-web.js").join(glueUrl);
+    const distUrl = URL.createObjectURL(new Blob([distSource], { type: "text/javascript" }));
+    const mod = await withTimeout(import(distUrl), ${LOAD_TIMEOUT_MS}, host + " module");
+    const bin = parts[2];
     log("engine(worker): wasm downloaded (" + (Math.round(bin.byteLength / 104857.6) / 10) + " MB), instantiating…");
     const inst = await withTimeout(mod.createModule({ wasmBinary: bin }), ${LOAD_TIMEOUT_MS}, "wasm instantiate");
     log("engine(worker): ready via " + host);

@@ -925,8 +925,15 @@ export function downloadText(filename: string, content: string, type = "text/pla
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/** CSV cell: quote separators and neutralise spreadsheet formula
+ *  injection (a point named "=cmd…" must stay text in Excel). */
+export function csvCell(v: string): string {
+  const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
 export function pointsCsv(points: SurveyPoint[]): string {
-  const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const esc = csvCell;
   const rows = ["name,E,N,Z,code,layer,source,accuracy,description"];
   for (const p of points) {
     rows.push(

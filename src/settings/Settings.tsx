@@ -13,6 +13,7 @@ import {
 import { api } from "../api";
 
 import { FIELDS } from "../shared/state";
+import { useObjectUrl } from "../shared/useObjectUrl";
 import { useT, type Lang } from "../i18n";
 import {
   AREA_UNIT_LABEL, fmt, formatDate, localizeDigits, num,
@@ -187,6 +188,7 @@ export function SettingsScreen({
 
   const [companyName, setCompanyName] = useState(state.settings.companyName ?? "");
   const [logoFile, setLogoFile] = useState<File | null>(null);
+  const logoUrl = useObjectUrl(logoFile);
   const [removeLogo, setRemoveLogo] = useState(false);
   const [companyMsg, setCompanyMsg] = useState("");
   useEffect(() => { setCompanyName(state.settings.companyName ?? ""); }, [state.settings.companyName]);
@@ -396,7 +398,7 @@ export function SettingsScreen({
             </p>
             {(logoFile || (state.settings.companyLogoUrl && !removeLogo)) && (
               <img
-                src={logoFile ? URL.createObjectURL(logoFile) : state.settings.companyLogoUrl ?? undefined}
+                src={logoUrl ?? state.settings.companyLogoUrl ?? undefined}
                 alt={t3(L("شعار الشركة", "Logo d'entreprise", "Company logo"))}
                 className="mb-2 h-20 w-20 rounded-2xl object-contain ring-1 ring-[var(--border)]"
               />

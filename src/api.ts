@@ -77,6 +77,20 @@ function required(value: string, message: string): string {
   return trimmed;
 }
 
+/** Only http(s) links may be stored/rendered as hrefs: a backup or
+ *  pasted "javascript:…" link must never become a clickable XSS. */
+export function safeHttpLink(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const link = value.trim();
+  if (!link) return "";
+  try {
+    const url = new URL(link);
+    return url.protocol === "http:" || url.protocol === "https:" ? link : "";
+  } catch {
+    return "";
+  }
+}
+
 const byIdDesc = <T extends { id: number }>(a: T, b: T) => b.id - a.id;
 const byIdAsc = <T extends { id: number }>(a: T, b: T) => a.id - b.id;
 
@@ -549,7 +563,7 @@ export const api = {
     const values = {
       name: required(args.name, "اسم الملف مطلوب"), folder: args.folder,
       kind: required(args.kind, "نوع الملف مطلوب"),
-      link: args.link.trim(), sizeLabel: args.sizeLabel.trim(),
+      link: safeHttpLink(args.link), sizeLabel: args.sizeLabel.trim(),
     };
     let id = args.id ?? 0;
     if (args.id) {
@@ -1023,6 +1037,32 @@ export const api = {
     if (b.app && b.app !== "TOPOX" && b.app !== "TopoPro") {
       throw new Error("هذا الملف ليس نسخة احتياطية من TOPOX.");
     }
+    // Validate the whole backup BEFORE touching current data: a
+    // malformed file (null rows, duplicate ids) used to crash midway,
+    // after the old file bytes were already deleted.
+    const COLLECTION_KEYS = [
+      "clients", "projects", "points", "notes", "tasks", "calculations",
+      "quantityJobs", "quantityItems", "equipment", "library", "sketches",
+      "benchmarks", "siteNotes", "expenses", "projectEvents",
+    ];
+    for (const key of COLLECTION_KEYS) {
+      const value = b[key];
+      if (value === undefined) continue;
+      if (!Array.isArray(value)
+        || value.some((r) => !r || typeof r !== "object" || Array.isArray(r))) {
+        throw new Error("ملف النسخة الاحتياطية تالف: بيانات غير صالحة، لم يتغيّر شيء.");
+      }
+      const ids = value
+        .map((r) => (r as Record<string, unknown>).id)
+        .filter((id): id is number => typeof id === "number" && id > 0);
+      if (new Set(ids).size !== ids.length) {
+        throw new Error("ملف النسخة الاحتياطية تالف: معرّفات مكررة، لم يتغيّر شيء.");
+      }
+    }
+    if (b.settings !== undefined
+      && (!b.settings || typeof b.settings !== "object" || Array.isArray(b.settings))) {
+      throw new Error("ملف النسخة الاحتياطية تالف: إعدادات غير صالحة، لم يتغيّر شيء.");
+    }
     const db = store();
     const rows = (key: string): Record<string, unknown>[] =>
       Array.isArray(b[key]) ? (b[key] as Record<string, unknown>[]) : [];
@@ -1086,7 +1126,7 @@ export const api = {
       isExample: bool(r.isExample),
       createdAt: date(r.createdAt), updatedAt: date(r.updatedAt ?? r.createdAt),
     }));
-    db.points = rows("points").map((r) => ({
+    db.points = rows("points").filter((r) => projectIds.has(r.projectId)).map((r) => ({
       id: idOf(r), projectId: num(r.projectId),
       name: str(r.name, "P"), e: num(r.e), n: num(r.n),
       z: typeof r.z === "number" ? r.z : null,
@@ -1098,7 +1138,8 @@ export const api = {
     }));
     db.notes = rows("notes").map((r) => ({
       id: idOf(r), title: str(r.title, "ملاحظة"), body: str(r.body),
-      projectId: typeof r.projectId === "number" ? r.projectId : null,
+      projectId: typeof r.projectId === "number" && projectIds.has(r.projectId)
+        ? r.projectId : null,
       isExample: bool(r.isExample),
       createdAt: date(r.createdAt), updatedAt: date(r.updatedAt),
     }));
@@ -1145,7 +1186,7 @@ export const api = {
       folder: (["pdf", "images", "reports", "points", "examples"]
         .includes(str(r.folder)) ? str(r.folder) : "pdf") as
         "pdf" | "images" | "reports" | "points" | "examples",
-      kind: str(r.kind, "PDF"), link: str(r.link),
+      kind: str(r.kind, "PDF"), link: safeHttpLink(r.link),
       sizeLabel: str(r.sizeLabel),
       blobKey: null, mimeType: null, sizeBytes: null,
       notesJson: typeof r.notesJson === "string" ? r.notesJson : null,

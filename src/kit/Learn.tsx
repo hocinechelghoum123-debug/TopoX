@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Download, Gamepad2, GraduationCap, Lightbulb, RefreshCw, Save, X } from "lucide-react";
 import { api } from "../api";
 import { useT } from "../i18n";
-import { downloadText, fmt, latLonToUtm, parseNum, utmToLatLon, type State } from "../lib";
+import { csvCell, downloadText, fmt, latLonToUtm, parseNum, utmToLatLon, type State } from "../lib";
 import {
   extractKmzKml, formatPointText, parsePointText, type PointOrder,
 } from "../field/fieldTools";
@@ -456,7 +456,7 @@ export function ConverterScreen({ state, onBack }: { state: State; onBack: () =>
         </label>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <GhostButton disabled={points.length === 0} onClick={() => downloadText("topox-points.csv",
-            ["name,E,N,Z", ...points.map((p) => `${p.name},${p.e},${p.n},${p.z ?? ""}`)].join("\n"), "text/csv")}>
+            ["name,E,N,Z", ...points.map((p) => `${csvCell(p.name)},${p.e},${p.n},${p.z ?? ""}`)].join("\n"), "text/csv")}>
             <Download size={17} aria-hidden /> CSV
           </GhostButton>
           <GhostButton disabled={points.length === 0} onClick={() => downloadText("topox-points.txt",

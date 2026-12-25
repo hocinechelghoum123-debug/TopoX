@@ -155,22 +155,64 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-/** Load the store, seeding the labelled training data on first run. */
+const COLLECTIONS = [
+  "projects", "clients", "attachments", "projectEvents", "points",
+  "notes", "tasks", "calculations", "jobs", "quantityItems", "equipment",
+  "library", "sketches", "benchmarks", "siteNotes", "expenses",
+] as const;
+
+/** Repair a parsed store in place: missing/corrupt collections become
+ *  empty arrays instead of crashing every screen. Returns null when
+ *  the value is not a recognisable v1 store at all. */
+export function normalizeStore(parsed: unknown): Store | null {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const store = parsed as Store;
+  if (store.version !== 1 || !store.settings
+    || typeof store.settings !== "object" || Array.isArray(store.settings)) {
+    return null;
+  }
+  for (const key of COLLECTIONS) {
+    const rows = store[key] as unknown;
+    (store as unknown as Record<string, unknown>)[key] = Array.isArray(rows)
+      ? rows.filter((r) => r && typeof r === "object" && !Array.isArray(r))
+      : [];
+  }
+  if (!store.nextId || typeof store.nextId !== "object" || Array.isArray(store.nextId)) {
+    store.nextId = {};
+  }
+  if (!store.settings.prefs || typeof store.settings.prefs !== "object"
+    || Array.isArray(store.settings.prefs)) {
+    store.settings.prefs = {};
+  }
+  return store;
+}
+
+/** Load the store, seeding the labelled training data on first run.
+ *  An unrecognisable saved value is preserved under a recovery key
+ *  before seeding, so a corrupt write never silently destroys the
+ *  only copy of the user's data. */
 export function loadStore(seed: () => Store): Store {
   if (cache) return cache;
+  let raw: string | null = null;
   try {
-    const raw = window.localStorage.getItem(STORE_KEY);
+    raw = window.localStorage.getItem(STORE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Store;
-      if (parsed && parsed.version === 1 && parsed.settings) {
-        // Older stores predate the expenses collection.
-        if (!Array.isArray(parsed.expenses)) parsed.expenses = [];
-        cache = parsed;
+      const normalized = normalizeStore(JSON.parse(raw) as unknown);
+      if (normalized) {
+        cache = normalized;
         return cache;
       }
     }
   } catch {
-    // corrupted/unavailable storage: fall through to a fresh seed
+    // corrupted/unavailable storage: preserve below, then seed
+  }
+  if (raw) {
+    try {
+      const recoveryKey = `${STORE_KEY}-recovery`;
+      if (!window.localStorage.getItem(recoveryKey)) {
+        window.localStorage.setItem(recoveryKey, raw);
+      }
+    } catch { /* storage unavailable/full: seeding still proceeds */ }
   }
   cache = seed();
   saveStore();

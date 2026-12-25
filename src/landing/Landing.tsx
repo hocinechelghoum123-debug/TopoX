@@ -1013,15 +1013,13 @@ export function Landing() {
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
               <CtaButton>{copy.ctaTrial}</CtaButton>
               {/* Placeholder until Hocine provides the real WhatsApp number. */}
-              <a
-                href="#"
-                onClick={(event) => event.preventDefault()}
-                aria-label={copy.whatsapp}
-                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-white/10 px-6 py-3 font-extrabold text-white ring-2 ring-white/35 transition hover:bg-white/15 active:scale-[0.98]"
+              <span
+                aria-disabled="true"
+                className="inline-flex min-h-12 cursor-not-allowed items-center justify-center gap-2 rounded-full bg-white/10 px-6 py-3 font-extrabold text-white/70 ring-2 ring-white/25"
               >
                 <MessageCircle size={20} aria-hidden className="text-[#f5c400]" />
                 {copy.whatsapp}
-              </a>
+              </span>
             </div>
           </div>
         </div>

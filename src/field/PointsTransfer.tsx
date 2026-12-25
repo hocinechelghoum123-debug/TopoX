@@ -14,6 +14,7 @@ import {
   numInputClass,
 } from "../ui";
 import { useInvalidate } from "../shared/state";
+import { useObjectUrl } from "../shared/useObjectUrl";
 import {
   extractKmzKml, parseKmlFeatures, parseOcrPointText, parsePointText,
   pointsFromKmlFeatures,
@@ -68,6 +69,7 @@ export function PointsImportPanel({ state, project }: { state: State; project: P
 
   // OCR / manual review grid
   const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const photoUrl = useObjectUrl(photoFile);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrStatus, setOcrStatus] = useState("");
   const [rows, setRows] = useState<ReviewRow[]>(() => [0, 1, 2, 3].map(blankRow));
@@ -337,7 +339,7 @@ export function PointsImportPanel({ state, project }: { state: State; project: P
           </GhostButton>
         </div>
         {photoFile && (
-          <img src={URL.createObjectURL(photoFile)}
+          <img src={photoUrl ?? undefined}
             alt={t3(L("صورة جدول النقاط", "Photo du tableau de points", "Point table photo"))}
             className="mt-3 aspect-[4/3] w-full rounded-2xl object-contain bg-[var(--surface-alt)] ring-1 ring-[var(--border)]" />
         )}
