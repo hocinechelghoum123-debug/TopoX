@@ -11,7 +11,7 @@ import {
   Activity, AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
   Download, Eraser, Eye, EyeOff, FileDown, FileImage, FlaskConical, Focus,
   History, Layers, LoaderCircle, MapPin, Maximize2, Ruler, Save, Search,
-  Shapes, Share2, Snowflake, Sun, Trash2, Triangle, Undo2, Upload,
+  Redo2, Shapes, Share2, Snowflake, Sun, Trash2, Triangle, Type, Undo2, Upload,
   X as XIcon,
   Circle, FlipHorizontal2, Minus, MousePointer2, Move, PenTool, Pentagon,
   Plus, RotateCw, Scaling, Spline, Square, StickyNote, Waypoints,
@@ -141,11 +141,12 @@ type MeasureMode = "none" | "distance" | "polygon" | "angle" | "coord" | "note";
 // panels, and markup shapes drawn over the plan (the source file is
 // never modified; shapes persist per file name on-device).
 type CadPanel = "pick" | "draw" | "edit" | "measure" | "annotate" | "layers" | "notes";
-type DrawKind = "point" | "line" | "polyline" | "polygon" | "rect" | "circle" | "arc";
+type DrawKind = "point" | "line" | "polyline" | "polygon" | "rect" | "circle" | "arc" | "text" | "dimension";
 interface MarkupShape {
   id: string;
   kind: DrawKind;
   points: { e: number; n: number }[];
+  text?: string;
 }
 const MARKUP_KEY = "topox-cad-markup-v1";
 function loadMarkup(fileName: string): MarkupShape[] {
@@ -310,6 +311,11 @@ export function DxfScreen({
   const [draftPts, setDraftPts] = useState<{ e: number; n: number }[]>([]);
   const [shapes, setShapes] = useState<MarkupShape[]>([]);
   const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
+  const [stageFullscreen, setStageFullscreen] = useState(false);
+  const [undoStack, setUndoStack] = useState<MarkupShape[][]>([]);
+  const [redoStack, setRedoStack] = useState<MarkupShape[][]>([]);
+  const dragShapeRef = useRef<{ id: string; startE: number; startN: number; orig: { e: number; n: number }[]; before: MarkupShape[] } | null>(null);
   const [aspect, setAspect] = useState(ASPECT);
   const aspectRef = useRef(ASPECT);
   const [measurePts, setMeasurePts] = useState<MeasurePoint[]>([]);
@@ -1569,19 +1575,46 @@ export function DxfScreen({
     : [];
 
   // ----- Mini-CAD stage: markup drawing + editing over the plan -----
+  const commitShapes = (next: MarkupShape[]) => {
+    setUndoStack((prev) => [...prev.slice(-49), shapes]);
+    setRedoStack([]);
+    setShapes(next);
+  };
+  const undoShapes = () => {
+    const prev = undoStack[undoStack.length - 1];
+    if (!prev) return;
+    setUndoStack(undoStack.slice(0, -1));
+    setRedoStack((r) => [...r, shapes]);
+    setShapes(prev);
+  };
+  const redoShapes = () => {
+    const next = redoStack[redoStack.length - 1];
+    if (!next) return;
+    setRedoStack(redoStack.slice(0, -1));
+    setUndoStack((u) => [...u, shapes]);
+    setShapes(next);
+  };
   const finishShape = (kind: DrawKind, pts: { e: number; n: number }[]) => {
+    let text: string | undefined;
+    if (kind === "text") {
+      text = window.prompt(t3(L("اكتب النص", "Texte", "Text")), "")?.trim() || undefined;
+      if (!text) { setDraftPts([]); return; }
+    }
+    if (kind === "dimension" && pts.length >= 2) {
+      text = `${fmt(Math.hypot(pts[1]!.e - pts[0]!.e, pts[1]!.n - pts[0]!.n), dec)} m`;
+    }
     const shape: MarkupShape = {
-      id: `${Date.now()}-${shapes.length}`, kind, points: pts,
+      id: `${Date.now()}-${shapes.length}`, kind, points: pts, text,
     };
-    setShapes((prev) => [...prev, shape]);
+    commitShapes([...shapes, shape]);
     setSelectedShapeId(shape.id);
     setDraftPts([]);
   };
   const addDrawPoint = (pt: { e: number; n: number }) => {
     if (!drawKind) return;
     const next = [...draftPts, pt];
-    if (drawKind === "point") { finishShape(drawKind, next); return; }
-    if ((drawKind === "line" || drawKind === "rect" || drawKind === "circle") && next.length >= 2) {
+    if (drawKind === "point" || drawKind === "text") { finishShape(drawKind, next); return; }
+    if ((drawKind === "line" || drawKind === "rect" || drawKind === "circle" || drawKind === "dimension") && next.length >= 2) {
       finishShape(drawKind, next); return;
     }
     if (drawKind === "arc" && next.length >= 3) { finishShape(drawKind, next); return; }
@@ -1600,21 +1633,22 @@ export function DxfScreen({
       (acc, pt) => ({ e: acc.e + pt.e / selectedShape.points.length, n: acc.n + pt.n / selectedShape.points.length }),
       { e: 0, n: 0 },
     );
-    setShapes((prev) => prev.map((sh) => sh.id === selectedShape.id
+    commitShapes(shapes.map((sh) => sh.id === selectedShape.id
       ? { ...sh, points: sh.points.map((pt) => fn(pt, c)) } : sh));
   };
   const editAction = (action: "move" | "copy" | "rotate" | "scale" | "mirror" | "delete") => {
     if (!selectedShape) return;
     const step = view.w / 20;
     if (action === "delete") {
-      setShapes((prev) => prev.filter((sh) => sh.id !== selectedShape.id));
+      commitShapes(shapes.filter((sh) => sh.id !== selectedShape.id));
       setSelectedShapeId(null);
     } else if (action === "copy") {
       const copy: MarkupShape = {
         id: `${Date.now()}-copy`, kind: selectedShape.kind,
         points: selectedShape.points.map((pt) => ({ e: pt.e + step, n: pt.n + step })),
+        text: selectedShape.text,
       };
-      setShapes((prev) => [...prev, copy]);
+      commitShapes([...shapes, copy]);
       setSelectedShapeId(copy.id);
     } else if (action === "move") {
       transformSelected((pt) => ({ e: pt.e + step, n: pt.n }));
@@ -1629,6 +1663,25 @@ export function DxfScreen({
     } else {
       transformSelected((pt, c) => ({ e: 2 * c.e - pt.e, n: pt.n }));
     }
+  };
+  const hitShape = (pt: { e: number; n: number }): MarkupShape | null => {
+    const tol = viewRef.current.w * 0.045;
+    for (let i = shapes.length - 1; i >= 0; i--) {
+      const sh = shapes[i]!;
+      for (const q of sh.points) if (Math.hypot(q.e - pt.e, q.n - pt.n) <= tol) return sh;
+      for (let j = 0; j + 1 < sh.points.length; j++) {
+        const a = sh.points[j]!, b = sh.points[j + 1]!;
+        const dx = b.e - a.e, dy = b.n - a.n;
+        const len2 = dx * dx + dy * dy || 1;
+        const tt = Math.max(0, Math.min(1, ((pt.e - a.e) * dx + (pt.n - a.n) * dy) / len2));
+        if (Math.hypot(a.e + tt * dx - pt.e, a.n + tt * dy - pt.n) <= tol) return sh;
+      }
+      if (sh.kind === "circle" && sh.points.length >= 2) {
+        const r = Math.hypot(sh.points[1]!.e - sh.points[0]!.e, sh.points[1]!.n - sh.points[0]!.n);
+        if (Math.abs(Math.hypot(pt.e - sh.points[0]!.e, pt.n - sh.points[0]!.n) - r) <= tol) return sh;
+      }
+    }
+    return null;
   };
   const escCad = () => {
     setPanel(null);
@@ -1657,7 +1710,7 @@ export function DxfScreen({
   };
 
   const exportCard = (
-    <Card>
+    <Card className={showDetails ? "" : "hidden"}>
       <h2 className="mb-1 flex items-center gap-2 text-lg font-bold">
         <FileDown size={22} aria-hidden /> {t("تصدير DXF من مشروع")}
       </h2>
@@ -1726,7 +1779,7 @@ export function DxfScreen({
             const file = e.dataTransfer.files[0];
             if (file) onPick(file);
           }}
-          className={`block cursor-pointer rounded-[var(--radius)] border-2 border-dashed p-6 text-center transition ${
+          className={`${drawing && !showDetails && !converting && !parsing ? "hidden" : "block"} cursor-pointer rounded-[var(--radius)] border-2 border-dashed p-6 text-center transition ${
             dragOver ? "border-[var(--accent)] bg-[var(--accent)]/10" : "border-[var(--border)] bg-[var(--surface)]"
           }`}
         >
@@ -1843,7 +1896,7 @@ export function DxfScreen({
           }}
         />
 
-        <Card className="!p-4">
+        <Card className={`!p-4 ${drawing && !showDetails ? "hidden" : ""}`}>
           <p
             role="status"
             className={`flex items-center gap-2 font-bold ${engine.status === "failed" ? "text-[var(--danger)]" : "text-[var(--success)]"}`}
@@ -1897,7 +1950,7 @@ export function DxfScreen({
         </Card>
 
         {recent.length > 0 && (
-          <Card className="!p-4">
+          <Card className={`!p-4 ${drawing && !showDetails ? "hidden" : ""}`}>
             <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 font-bold">
                 <History size={20} aria-hidden /> {t("ملفات حديثة")}
@@ -1955,7 +2008,7 @@ export function DxfScreen({
           </Card>
         )}
 
-        <Card className="!p-4">
+        <Card className={`!p-4 ${drawing && !showDetails ? "hidden" : ""}`}>
           <div className="flex items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 font-bold">
               <Activity size={20} aria-hidden /> {t("سجل التشخيص")}
@@ -1999,7 +2052,7 @@ export function DxfScreen({
         {!drawing && !converting && !converted && exportCard}
 
         {converted && !converting && (
-          <Card className="!p-4">
+          <Card className={`!p-4 ${drawing && !showDetails ? "hidden" : ""}`}>
             <p className="flex flex-wrap items-center gap-2 font-bold">
               <span className="flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 py-1 text-sm text-[var(--on-accent)]">
                 <ArrowRightLeft size={15} aria-hidden /> {t("حُوّل من DWG")}
@@ -2032,7 +2085,7 @@ export function DxfScreen({
         )}
 
         {drawing && (
-          <Card className="!p-4">
+          <Card className={`!p-4 ${drawing && !showDetails ? "hidden" : ""}`}>
             <p className="flex items-start gap-2 font-bold">
               <AlertTriangle size={22} aria-hidden className="mt-0.5 shrink-0 text-[var(--accent-ink)]" />
               <span>{t("تشخيص عرض الملف")}</span>
@@ -2110,12 +2163,39 @@ export function DxfScreen({
 
         {drawing && (
           <>
-            <Card className="!p-0 overflow-hidden">
+            <Card className={`!p-0 overflow-hidden ${stageFullscreen ? "fixed inset-0 z-50 !rounded-none" : ""}`}>
+              <div className="flex items-center gap-2 bg-[var(--navy-2)] px-2 py-1.5 text-[var(--on-navy)]">
+                <label htmlFor="topox-cad-file" onClick={() => log(t("فتح منتقي الملفات"))}
+                  className="flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 font-black text-[var(--on-accent)] active:scale-95">
+                  <Upload size={18} aria-hidden />
+                  {t3(L("رفع ملف", "Charger un fichier", "Upload file"))}
+                </label>
+                <span className="num min-w-0 flex-1 truncate text-sm font-bold">{fileName}</span>
+                <button type="button" disabled={undoStack.length === 0} onClick={undoShapes}
+                  aria-label={t3(L("تراجع", "Annuler", "Undo"))}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15 active:scale-95 disabled:opacity-40">
+                  <Undo2 size={18} aria-hidden />
+                </button>
+                <button type="button" disabled={redoStack.length === 0} onClick={redoShapes}
+                  aria-label={t3(L("إعادة", "Rétablir", "Redo"))}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15 active:scale-95 disabled:opacity-40">
+                  <Redo2 size={18} aria-hidden />
+                </button>
+                <button type="button" onClick={() => setShowDetails((v) => !v)} aria-pressed={showDetails}
+                  className="flex h-10 shrink-0 items-center rounded-full bg-white/15 px-3 text-sm font-bold active:scale-95">
+                  {t3(L("تفاصيل", "Détails", "Details"))}
+                </button>
+                <button type="button" onClick={() => setStageFullscreen((v) => !v)} aria-pressed={stageFullscreen}
+                  aria-label={t3(L("ملء الشاشة", "Plein écran", "Fullscreen"))}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15 active:scale-95">
+                  <Maximize2 size={18} aria-hidden />
+                </button>
+              </div>
               {/* Mini-CAD stage: full-bleed grid canvas, right toolbar,
                   floating tool panels, zoom + scale bar overlays. */}
               <div
                 ref={previewRef}
-                className="relative h-[78dvh] w-full touch-none overflow-hidden landscape:h-[88dvh]"
+                className={`relative w-full touch-none overflow-hidden ${stageFullscreen ? "h-[calc(100dvh-52px)]" : "h-[calc(100dvh-150px)] min-h-[420px]"}`}
                 style={{
                   touchAction: "none",
                   overscrollBehavior: "none",
@@ -2146,6 +2226,7 @@ export function DxfScreen({
                         startMidY: (pts[0]!.y + pts[1]!.y) / 2,
                         pinched: true,
                       };
+                      dragShapeRef.current = null;
                       setPicking(null);
                     } else if (pts.length === 1) {
                       gestureRef.current = {
@@ -2157,6 +2238,18 @@ export function DxfScreen({
                       if (measureMode !== "none" || drawKind) {
                         const rect = e.currentTarget.getBoundingClientRect();
                         setPicking(toPlan(e.clientX, e.clientY, rect));
+                      } else if (shapes.length > 0) {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const v = viewRef.current;
+                        const pt = {
+                          e: v.cx + ((e.clientX - rect.left) / rect.width - 0.5) * v.w,
+                          n: v.cy - ((e.clientY - rect.top) / rect.height - 0.5) * (v.w / (rect.width / rect.height)),
+                        };
+                        const hit = hitShape(pt);
+                        if (hit) {
+                          setSelectedShapeId(hit.id);
+                          dragShapeRef.current = { id: hit.id, startE: pt.e, startN: pt.n, orig: hit.points, before: shapes };
+                        }
                       }
                     }
                   }}
@@ -2188,6 +2281,18 @@ export function DxfScreen({
                       return;
                     }
                     if (pts.length !== 1 || gesture.pinched) return;
+                    if (dragShapeRef.current) {
+                      const v = viewRef.current;
+                      const pt = {
+                        e: v.cx + ((e.clientX - rect.left) / rect.width - 0.5) * v.w,
+                        n: v.cy - ((e.clientY - rect.top) / rect.height - 0.5) * (v.w / (rect.width / rect.height)),
+                      };
+                      const d = dragShapeRef.current;
+                      setShapes((prev) => prev.map((sh) => sh.id === d.id
+                        ? { ...sh, points: d.orig.map((q) => ({ e: q.e + pt.e - d.startE, n: q.n + pt.n - d.startN })) }
+                        : sh));
+                      return;
+                    }
                     if (measureMode !== "none" || drawKind) {
                       setPicking(toPlan(e.clientX, e.clientY, rect));
                       return;
@@ -2200,6 +2305,11 @@ export function DxfScreen({
                     });
                   }}
                   onPointerUp={(e) => {
+                    if (dragShapeRef.current && pointersRef.current.size === 1) {
+                      setUndoStack((prev) => [...prev.slice(-49), dragShapeRef.current!.before]);
+                      setRedoStack([]);
+                      dragShapeRef.current = null;
+                    }
                     const gesture = gestureRef.current;
                     const wasSingle = pointersRef.current.size === 1;
                     pointersRef.current.delete(e.pointerId);
@@ -2270,6 +2380,25 @@ export function DxfScreen({
                     const selected = selectedShape?.id === sh.id;
                     const stroke = selected ? "#b45309" : "#0B5D3B";
                     const sw = view.w / (selected ? 130 : 180);
+                    if (sh.kind === "text" && sh.points[0]) {
+                      return <text key={sh.id} x={sh.points[0].e} y={-sh.points[0].n}
+                        fontSize={view.w / 28} fontWeight={800} fill={stroke}
+                        stroke="#ffffff" strokeWidth={view.w / 500} paintOrder="stroke">{sh.text}</text>;
+                    }
+                    if (sh.kind === "dimension" && sh.points.length >= 2) {
+                      const [a, b] = [sh.points[0]!, sh.points[1]!];
+                      const tick = view.w / 45;
+                      return (
+                        <g key={sh.id}>
+                          <line x1={a.e} y1={-a.n} x2={b.e} y2={-b.n} stroke={stroke} strokeWidth={sw} />
+                          <line x1={a.e - tick / 2} y1={-a.n - tick / 2} x2={a.e + tick / 2} y2={-a.n + tick / 2} stroke={stroke} strokeWidth={sw} />
+                          <line x1={b.e - tick / 2} y1={-b.n - tick / 2} x2={b.e + tick / 2} y2={-b.n + tick / 2} stroke={stroke} strokeWidth={sw} />
+                          <text x={(a.e + b.e) / 2} y={-(a.n + b.n) / 2 - view.w / 60}
+                            fontSize={view.w / 32} fontWeight={800} fill={stroke} textAnchor="middle"
+                            stroke="#ffffff" strokeWidth={view.w / 500} paintOrder="stroke">{sh.text}</text>
+                        </g>
+                      );
+                    }
                     if (sh.kind === "point" && sh.points[0]) {
                       return <circle key={sh.id} cx={sh.points[0].e} cy={-sh.points[0].n} r={view.w / 70}
                         fill="#F5C400" stroke={stroke} strokeWidth={sw} />;
@@ -2642,6 +2771,8 @@ export function DxfScreen({
                             { kind: "rect", icon: Square, label: L("مستطيل", "Rectangle", "Rect") },
                             { kind: "circle", icon: Circle, label: L("دائرة", "Cercle", "Circle") },
                             { kind: "arc", icon: Spline, label: L("قوس", "Arc", "Arc") },
+                            { kind: "text", icon: Type, label: L("نص", "Texte", "Text") },
+                            { kind: "dimension", icon: Ruler, label: L("بُعد", "Cote", "Dimension") },
                           ] as const).map(({ kind, icon: Icon, label }) => (
                             <button key={kind} type="button" aria-pressed={drawKind === kind}
                               onClick={() => { setDrawKind(kind); setMeasureMode("none"); setDraftPts([]); setPanel(null); }}
@@ -2679,6 +2810,19 @@ export function DxfScreen({
                             </button>
                           ))}
                         </div>
+                        <div className="mt-2 grid grid-cols-2 gap-2">
+                          <button type="button" disabled={undoStack.length === 0} onClick={undoShapes}
+                            className="flex items-center justify-center gap-1 rounded-xl px-1 py-2.5 text-xs font-bold text-[#0B5D3B] ring-1 ring-[var(--border)] active:scale-95 disabled:opacity-40">
+                            <Undo2 size={18} aria-hidden /> {t3(L("تراجع", "Annuler", "Undo"))}
+                          </button>
+                          <button type="button" disabled={redoStack.length === 0} onClick={redoShapes}
+                            className="flex items-center justify-center gap-1 rounded-xl px-1 py-2.5 text-xs font-bold text-[#0B5D3B] ring-1 ring-[var(--border)] active:scale-95 disabled:opacity-40">
+                            <Redo2 size={18} aria-hidden /> {t3(L("إعادة", "Rétablir", "Redo"))}
+                          </button>
+                        </div>
+                        <p className="mt-2 text-xs text-[#64748b]">
+                          {t3(L("اسحب أي شكل مرسوم لتحريكه مباشرة.", "Glissez une forme pour la déplacer.", "Drag any drawn shape to move it."))}
+                        </p>
                         <p className="mt-2 text-xs text-[#64748b]">
                           {selectedShape
                             ? t3(L(`الشكل المحدد: ${selectedShape.kind} · ${shapes.length} شكلاً`, `Forme : ${selectedShape.kind} · ${shapes.length}`, `Selected: ${selectedShape.kind} · ${shapes.length} shape(s)`))
@@ -3098,7 +3242,7 @@ export function DxfScreen({
               </p>
             </Card>
 
-            <Card>
+            <Card className={showDetails ? "" : "hidden"}>
               <div className="flex flex-wrap gap-2 text-sm font-semibold">
                 <span className="rounded-full bg-[var(--surface-alt)] px-3 py-1.5 ring-1 ring-[var(--border)]">
                   <span className="num">
@@ -3167,7 +3311,7 @@ export function DxfScreen({
               )}
             </Card>
 
-            <Card>
+            <Card className={showDetails ? "" : "hidden"}>
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 text-lg font-bold">
                   <Layers size={22} aria-hidden /> {t("الطبقات")}
@@ -3358,7 +3502,7 @@ export function DxfScreen({
               )}
             </Card>
 
-            <Card>
+            <Card className={showDetails ? "" : "hidden"}>
               <h2 className="text-lg font-bold">
                 {t("النقاط المستخرجة")} (<span className="num">{points.length}</span>)
               </h2>
@@ -3466,7 +3610,7 @@ export function DxfScreen({
               )}
             </Card>
 
-            {exportCard}
+            {showDetails && exportCard}
 
             <GhostButton onClick={() => { setDrawing(null); setFileName(""); setError(""); setConverted(null); setSavedToLibrary(false); }}>
               {t("فتح ملف آخر")}
