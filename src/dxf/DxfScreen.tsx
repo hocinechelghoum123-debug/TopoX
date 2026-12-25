@@ -22,6 +22,7 @@ import { api } from "../api";
 import { deleteBlob, getBlob, putBlob } from "../local/store";
 
 import { FIELDS } from "../shared/state";
+import { BidiText } from "../shared/BidiText";
 import { useT } from "../i18n";
 import {
   DxfError, countEntitiesInRect, entityBbox, entityKindCounts,
@@ -1930,7 +1931,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
         <FileDown size={22} aria-hidden /> {t("تصدير DXF من مشروع")}
       </h2>
       <p className="mb-3 text-sm text-[var(--dim)]">
-        {t("يكتب ملف DXF نصياً من نقاط مشروعك: نقاط على طبقة POINTS وأسماؤها على TEXT، يفتح في AutoCAD وCovadis.")}
+        <BidiText text={t("يكتب ملف DXF نصياً من نقاط مشروعك: نقاط على طبقة POINTS وأسماؤها على TEXT، يفتح في AutoCAD وCovadis.")} />
       </p>
       {projects.length === 0 ? (
         <p className="text-sm text-[var(--dim)]">{t("لا مشاريع بعد. أنشئ مشروعاً وأضف نقاطه أولاً.")}</p>
@@ -2090,7 +2091,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
                 {t("ملف DWG يُحوَّل إلى DXF مباشرة ويُفتح هنا")}
               </p>
               <p className="mt-1 text-xs text-[var(--dim)]">
-                {t("يدعم DXF نصياً (ASCII) وDWG من R13 إلى 2018 حتى 100 MB: بلوكات، منحنيات، تظليل، أبعاد، نصوص ونقاط. التحويل على جهازك فقط.")}
+                <BidiText text={t("يدعم DXF نصياً (ASCII) وDWG من R13 إلى 2018 حتى 100 MB: بلوكات، منحنيات، تظليل، أبعاد، نصوص ونقاط. التحويل على جهازك فقط.")} />
               </p>
             </>
           )}

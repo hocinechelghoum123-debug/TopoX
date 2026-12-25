@@ -59,15 +59,21 @@ export function TopoxWordmark({
       <TopoxLogo size={size} dark={dark} label="TOPOX" />
       <span className="leading-tight">
         <span
-          dir="ltr"
-          className={`block text-[22px] font-bold tracking-[0.14em] ${dark ? "text-white" : "text-[var(--navy)]"}`}
+          className={`inline-flex items-baseline gap-2 text-[22px] font-bold ${dark ? "text-white" : "text-[var(--navy)]"}`}
           style={{ fontFamily: "'IBM Plex Sans Arabic', system-ui, sans-serif" }}
         >
-          TOP<span className="text-[#D9A800]">O</span>X
+          <span dir="ltr" className="tracking-[0.14em]">
+            TOP<span className="text-[#D9A800]">O</span>X
+          </span>
           {lang === "ar" && (
-            <span dir="rtl" className={`ms-2 text-[15px] font-bold tracking-normal ${dark ? "text-white/85" : "text-[var(--dim)]"}`}>
-              · مسّاحي
-            </span>
+            <>
+              <span aria-hidden className={`text-[15px] font-bold ${dark ? "text-white/60" : "text-[var(--dim)]"}`}>
+                ·
+              </span>
+              <span dir="rtl" className={`text-[15px] font-bold tracking-normal ${dark ? "text-white/85" : "text-[var(--dim)]"}`}>
+                مسّاحي
+              </span>
+            </>
           )}
         </span>
         {tagline && (

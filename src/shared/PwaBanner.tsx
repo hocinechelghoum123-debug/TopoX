@@ -11,6 +11,7 @@ import {
   prepareEnginesOffline, promptInstall, type EngineStatus,
 } from "../pwa";
 import { useOnline } from "./offline";
+import { BidiText } from "./BidiText";
 
 const DISMISS_KEY = "topox-pwa-banner-dismissed-v1";
 
@@ -27,7 +28,7 @@ export function UpdateBanner() {
     <div role="status" className="no-print mt-3 flex items-center gap-2 rounded-2xl bg-[var(--navy,#0b5d3b)] p-3.5 text-white ring-1 ring-black/10">
       <RefreshCw size={18} aria-hidden className="shrink-0" />
       <p className="flex-1 text-sm font-bold">
-        {t3(L("نسخة جديدة من TOPOX جاهزة.", "Une nouvelle version de TOPOX est prête.", "A new TOPOX version is ready."))}
+        <BidiText text={t3(L("نسخة جديدة من TOPOX جاهزة.", "Une nouvelle version de TOPOX est prête.", "A new TOPOX version is ready."))} />
       </p>
       <button
         type="button"
@@ -81,13 +82,13 @@ export function PwaBanner() {
     if (!status || !(status.dwg && status.pdf && status.ocr)) setPrepareFailed(true);
   };
   const mark = (ready: boolean | undefined) => (ready ? "✓" : "…");
-  const engineLine = engines
-    ? t3(L(
-        `المحركات الجاهزة دون اتصال: DWG ${mark(engines.dwg)} · PDF ${mark(engines.pdf)} · OCR ${mark(engines.ocr)}`,
-        `Moteurs prêts hors ligne : DWG ${mark(engines.dwg)} · PDF ${mark(engines.pdf)} · OCR ${mark(engines.ocr)}`,
-        `Engines ready offline: DWG ${mark(engines.dwg)} · PDF ${mark(engines.pdf)} · OCR ${mark(engines.ocr)}`,
-      ))
-    : "";
+  const engineItems: { name: string; ready: boolean }[] = engines
+    ? [
+        { name: "DWG", ready: engines.dwg },
+        { name: "PDF", ready: engines.pdf },
+        { name: "OCR", ready: engines.ocr },
+      ]
+    : [];
 
   return (
     <div role="status" className="no-print mt-3 rounded-2xl bg-[var(--surface)] p-3.5 ring-1 ring-[var(--border)]">
@@ -95,16 +96,34 @@ export function PwaBanner() {
         <CloudDownload size={20} aria-hidden className="mt-0.5 shrink-0 text-[var(--accent-ink)]" />
         <div className="flex-1">
           <p className="font-bold">
-            {t3(L("TOPOX يعمل دون تغطية شبكة", "TOPOX fonctionne sans réseau", "TOPOX works with no network coverage"))}
+            <BidiText text={t3(L("TOPOX يعمل دون تغطية شبكة", "TOPOX fonctionne sans réseau", "TOPOX works with no network coverage"))} />
           </p>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-            {t3(L(
+            <BidiText text={t3(L(
               "بعد هذا الفتح الأول تُحفظ الشاشات والأدوات على هاتفك. ثبّت التطبيق وجهّز محركات DWG وPDF وOCR الآن وأنت متصل، لتعمل في الميدان دون إنترنت.",
               "Après cette première ouverture, écrans et outils restent sur votre téléphone. Installez l'app et préparez les moteurs DWG, PDF et OCR maintenant, en ligne, pour le terrain hors ligne.",
               "After this first load, screens and tools stay on your phone. Install the app and prepare the DWG, PDF and OCR engines now while online, so they work in the field offline.",
-            ))}
+            ))} />
           </p>
-          {engineLine && <p className="mt-1 text-sm font-semibold">{engineLine}</p>}
+          {engineItems.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+              <span>{t3(L("المحركات الجاهزة دون اتصال:", "Moteurs prêts hors ligne :", "Engines ready offline:"))}</span>
+              {engineItems.map((eng) => (
+                <span
+                  key={eng.name}
+                  dir="ltr"
+                  className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-bold ring-1 ${
+                    eng.ready
+                      ? "bg-[var(--success)]/12 text-[var(--success)] ring-[var(--success)]/30"
+                      : "bg-[var(--surface-alt)] text-[var(--dim)] ring-[var(--border)]"
+                  }`}
+                >
+                  <span>{eng.name}</span>
+                  <span aria-hidden>{mark(eng.ready)}</span>
+                </span>
+              ))}
+            </div>
+          )}
           {prepareFailed && (
             <p className="mt-1 text-sm font-semibold text-[var(--danger,#b3261e)]">
               {t3(L(
