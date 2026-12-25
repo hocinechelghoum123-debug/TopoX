@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
 AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
-  Download, Eraser, Eye, EyeOff, FileDown, FileImage, FlaskConical, Focus,
+  Download, Eraser, Eye, EyeOff, FileDown, FileImage, Focus,
   History, Layers, LoaderCircle, MapPin, Maximize2, Ruler, Save, Search,
   Redo2, Shapes, Share2, Snowflake, Sun, Trash2, Triangle, Type, Undo2, Upload,
   X as XIcon,
@@ -23,15 +23,14 @@ import { api } from "../api";
 import { FIELDS } from "../shared/state";
 import { useT } from "../i18n";
 import {
-  DxfError, SAMPLE_DXF, countEntitiesInRect, entityBbox, entityKindCounts,
+  DxfError, countEntitiesInRect, entityBbox, entityKindCounts,
   extractPoints, generatePointsDxf, insunitsLabel, parseDxfBytes,
   robustFitBounds,
   type DxfDrawing, type DxfEntity,
 } from "../dxf";
-import { TEST_DWG_NAME, testDwgBuffer } from "../dwgSample";
 import {
   DwgError, HUGE_DXF_BYTES, MAX_CAD_FILE_BYTES, cadFileSizeVerdict,
-  cancelCadWorkerWork, clearWorkerDxf, convertDwgAndOpen, convertDwgToDxf,
+  cancelCadWorkerWork, clearWorkerDxf, convertDwgAndOpen,
   detectDwgVersion, downloadWorkerDxf, dwgVersionLabel, formatMb,
   parseHugeDxfFile, preloadDwgConverter, type CadStage,
 } from "../dwg";
@@ -256,20 +255,12 @@ export function DxfScreen({
   const [error, setError] = useState("");
   const [parsingInfo, setParsingInfo] = useState<{ name: string; sizeMb: string | null } | null>(null);
   const parsing = parsingInfo !== null;
-  // Conversion-engine status, probed on mount so a load failure is
-  // visible (with its reason and which thread) before a file is chosen.
-  const [engine, setEngine] = useState<{
-    status: "loading" | "ready" | "failed";
-    via: "worker" | "main" | null;
-    error: string | null;
-  }>({ status: "loading", via: null, error: null });
+  // Conversion engine preloads silently in the background; the
+  // customer never sees engine status or test controls.
   // Instant feedback the moment a file is chosen, before any reading.
   const [picked, setPicked] = useState<{
     name: string; sizeMb: string; type: string;
   } | null>(null);
-  const [testState, setTestState] = useState<{
-    status: "idle" | "running" | "ok" | "failed"; message: string;
-  }>({ status: "idle", message: "" });
   // Blank-preview auto-recovery: stroke boost + last draw statistics.
   const [strokeBoost, setStrokeBoost] = useState(1);
   const [drawStats, setDrawStats] = useState<DrawStats | null>(null);
@@ -359,7 +350,6 @@ export function DxfScreen({
   } | null>(null);
   const [savedToLibrary, setSavedToLibrary] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const anyFileRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const gestureRef = useRef<{
@@ -455,31 +445,15 @@ export function DxfScreen({
 
   const log = (_msg: string) => {};
 
-  const probeEngine = () => {
-    setEngine({ status: "loading", via: null, error: null });
-    void preloadDwgConverter(log).then((result) => {
-      setEngine({
-        status: result.ok ? "ready" : "failed",
-        via: result.via,
-        error: result.error,
-      });
-      log(result.ok
-        ? `${t("المحرك جاهز")} (${result.via === "worker" ? t("خيط منفصل") : t("الخيط الرئيسي")})`
-        : `${t("فشل تجهيز المحرك")}: ${result.error ?? "?"}`);
-    }).catch((e: unknown) => {
-      const message = e instanceof Error ? e.message : String(e);
-      setEngine({ status: "failed", via: null, error: message });
-      log(`${t("فشل تجهيز المحرك")}: ${message}`);
-    });
-  };
   useEffect(() => {
-    log(t("فتح شاشة قراءة DWG"));
-    probeEngine();
+    // Silent background preload so the first DWG opens fast; any
+    // failure surfaces only if an actual conversion fails.
+    void preloadDwgConverter(log).catch(() => {});
     // React types have no onCancel for file inputs; the native
     // `cancel` event (picker dismissed) is logged so a picker that
     // opens and closes without a choice is visible in the log.
     const onCancel = () => log(t("أُلغي اختيار الملف أو لم يُختر ملف"));
-    const inputs = [fileRef.current, anyFileRef.current];
+    const inputs = [fileRef.current];
     inputs.forEach((input) => input?.addEventListener("cancel", onCancel));
     return () => inputs.forEach(
       (input) => input?.removeEventListener("cancel", onCancel),
@@ -908,7 +882,6 @@ export function DxfScreen({
             isCancelled: () => cancelRef.current,
           },
         );
-        setEngine({ status: "ready", via: result.via, error: null });
         log(`${t("اكتمل التحويل")}: DXF ${formatMb(result.dxfSize)} MB (${result.via === "worker" ? t("خيط منفصل") : t("الخيط الرئيسي")})`);
         const dxfName = `${file.name.replace(/\.dwg$/i, "")}.dxf`;
         const convertedInfo = {
@@ -949,7 +922,6 @@ export function DxfScreen({
         log(`${t("خطأ")}: convert ${file.name} — ${e instanceof DwgError ? e.code : e instanceof Error ? e.message : String(e)}`);
         setConverted(null);
         if (e instanceof DwgError && (e.code === "load-failed" || e.code === "timeout")) {
-          setEngine({ status: "failed", via: null, error: e.code });
         }
         setError(dwgErrorText(e, file, versionTag));
       } finally {
@@ -984,46 +956,6 @@ export function DxfScreen({
     cancelRef.current = true;
     log(t("أُلغي فتح الملف. يمكنك اختيار الملف مرة أخرى."));
     cancelCadWorkerWork(log);
-  };
-
-  // «اختبار المحرك»: convert the tiny embedded DWG sample and parse
-  // the result, proving engine + CDN/worker + parser on this device
-  // without the user file.
-  const testEngine = async () => {
-    if (testState.status === "running") return;
-    setTestState({ status: "running", message: t("جارٍ اختبار المحرك…") });
-    log(`${t("بدء اختبار المحرك")}: ${TEST_DWG_NAME}`);
-    const started = Date.now();
-    try {
-      const result = await withDeadline(
-        convertDwgToDxf(testDwgBuffer(), undefined, {
-          log,
-          reloadBuffer: async () => testDwgBuffer(),
-        }),
-        240_000, "engine test",
-      );
-      const parsed = parseDxfBytes(result.dxfBytes);
-      const seconds = Math.round((Date.now() - started) / 100) / 10;
-      const message = tk(
-        "نجح اختبار المحرك: حُوّلت عيّنة DWG وفُتحت ({n} عنصراً) عبر {via} في {s} ث.",
-        {
-          n: parsed.entities.length,
-          via: result.via === "worker" ? t("خيط منفصل") : t("الخيط الرئيسي"),
-          s: seconds,
-        },
-      );
-      log(`${t("نجح اختبار المحرك")}: entities=${parsed.entities.length} via=${result.via} ${seconds}s`);
-      setEngine({ status: "ready", via: result.via, error: null });
-      setTestState({ status: "ok", message });
-    } catch (e) {
-      const detail = e instanceof DwgError ? e.code
-        : e instanceof Error ? e.message : String(e);
-      log(`${t("فشل اختبار المحرك")}: ${detail}`);
-      setTestState({
-        status: "failed",
-        message: tk("فشل اختبار المحرك: {error}", { error: detail }),
-      });
-    }
   };
 
   // Blank-preview auto-diagnosis: first draw after a load must paint
@@ -1984,7 +1916,7 @@ ${all.join(", ")}`, currentLayer)?.trim();
             const file = e.dataTransfer.files[0];
             if (file) onPick(file);
           }}
-          className={`${drawing && !showDetails && !converting && !parsing ? "hidden" : "block"} cursor-pointer rounded-[var(--radius)] border-2 border-dashed p-6 text-center transition ${
+          className={`${!converting && !parsing && !(drawing && showDetails) ? "hidden" : "block"} cursor-pointer rounded-[var(--radius)] border-2 border-dashed p-6 text-center transition ${
             dragOver ? "border-[var(--accent)] bg-[var(--accent)]/10" : "border-[var(--border)] bg-[var(--surface)]"
           }`}
         >
@@ -2087,19 +2019,6 @@ ${all.join(", ")}`, currentLayer)?.trim();
             onPick(file);
           }}
         />
-        <input
-          ref={anyFileRef}
-          id="topox-any-file"
-          type="file"
-          accept="*/*"
-          aria-label={t("لا يظهر ملفك في المنتقي؟ اختر أي ملف")}
-          className="sr-only"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            onPick(file);
-          }}
-        />
 
         <input ref={imageInputRef} type="file" accept="image/*" className="sr-only"
           aria-label={t3(L("اختر صورة للتعليق", "Choisir une image", "Choose annotation image"))}
@@ -2143,58 +2062,6 @@ ${all.join(", ")}`, currentLayer)?.trim();
             </button>
           </div>
         )}
-        <Card className={`!p-4 ${drawing && !showDetails ? "hidden" : ""}`}>
-          <p
-            role="status"
-            className={`flex items-center gap-2 font-bold ${engine.status === "failed" ? "text-[var(--danger)]" : "text-[var(--success)]"}`}
-          >
-            {engine.status === "loading"
-              ? <LoaderCircle size={20} aria-hidden className="animate-spin" />
-              : engine.status === "ready"
-                ? <Check size={20} aria-hidden />
-                : <AlertTriangle size={20} aria-hidden />}
-            <span>
-              {engine.status === "ready"
-                ? tk("محرّك تحويل DWG جاهز عبر {via}", {
-                    via: engine.via === "worker" ? t("خيط منفصل") : t("الخيط الرئيسي"),
-                  })
-                : engine.status === "loading"
-                  ? t("جارٍ تجهيز محرّك تحويل DWG…")
-                  : tk("تعذّر تجهيز محرّك تحويل DWG: {error} — تحقق من الاتصال ثم أعد المحاولة.", {
-                      error: engine.error ?? "?",
-                    })}
-            </span>
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {engine.status === "failed" && (
-              <GhostButton onClick={probeEngine}>
-                {t("إعادة محاولة تجهيز المحرّك")}
-              </GhostButton>
-            )}
-            <GhostButton onClick={() => void testEngine()}>
-              {testState.status === "running"
-                ? <LoaderCircle size={18} aria-hidden className="animate-spin" />
-                : <FlaskConical size={18} aria-hidden />}
-              {testState.status === "running" ? t("جارٍ اختبار المحرك…") : t("اختبار المحرك")}
-            </GhostButton>
-            <label
-              htmlFor="topox-any-file"
-              onClick={() => log(t("فتح منتقي الملفات"))}
-              className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-semibold ring-1 ring-[var(--border)] transition active:scale-[0.98]"
-            >
-              <Upload size={18} aria-hidden />
-              {t("لا يظهر ملفك في المنتقي؟ اختر أي ملف")}
-            </label>
-          </div>
-          {testState.message && (
-            <p
-              role="status"
-              className={`mt-2 text-sm font-bold ${testState.status === "failed" ? "text-[var(--danger)]" : "text-[var(--success)]"}`}
-            >
-              {testState.message}
-            </p>
-          )}
-        </Card>
 
         {!drawing && (
           <Card className="!p-0 overflow-hidden">
@@ -2342,11 +2209,6 @@ ${all.join(", ")}`, currentLayer)?.trim();
         )}
 
 
-        {!drawing && !parsing && !converting && (
-          <GhostButton onClick={() => void load(new TextEncoder().encode(SAMPLE_DXF), "exemple-parcelle.dxf")}>
-            {t("تجربة بمثال جاهز")}
-          </GhostButton>
-        )}
         <div ref={errorRef}>
           <ErrorText>{error}</ErrorText>
         </div>
