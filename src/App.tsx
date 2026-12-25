@@ -237,7 +237,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
 
   return (
     <div dir={dir} className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
-      <main className={`mx-auto w-full max-w-3xl px-4 ${state.settings.subscription.previewMode ? "pb-safe-offset-64" : "pb-safe-offset-36"}`}>
+      <main className={`mx-auto w-full max-w-3xl px-4 ${route.kind === "dxf" ? "pb-6" : state.settings.subscription.previewMode ? "pb-safe-offset-64" : "pb-safe-offset-36"}`}>
         <OfflineBanner cachedAt={cachedAt} />
         <UpdateBanner />
         {route.kind === "home" && <PwaBanner />}
@@ -381,7 +381,12 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
       {prefs.floatingEnabled && route.kind !== "subscription" && route.kind !== "sketch" && route.kind !== "sketches" && route.kind !== "dxf" && (
         <FloatingButton prefs={prefs} go={go} />
       )}
-      <BottomNav tab={tab} go={go} sketches={state.sketches} />
+      {/* No main services bar inside the DWG reader (Hocine's request):
+          the reader has its own tool bars, and the header back button
+          (file list) / close-file ✕ (drawing) lead back home. */}
+      {route.kind !== "dxf" && (
+        <BottomNav tab={tab} go={go} sketches={state.sketches} />
+      )}
     </div>
   );
 }
