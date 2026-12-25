@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  Activity, AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
+AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
   Download, Eraser, Eye, EyeOff, FileDown, FileImage, FlaskConical, Focus,
   History, Layers, LoaderCircle, MapPin, Maximize2, Ruler, Save, Search,
   Redo2, Shapes, Share2, Snowflake, Sun, Trash2, Triangle, Type, Undo2, Upload,
@@ -94,38 +94,6 @@ function fitAllView(drawing: DxfDrawing, aspect: number = ASPECT): View {
   };
 }
 
-// ----- Diagnostic log («سجل التشخيص») -----
-// Every step of picking / reading / converting / parsing / drawing is
-// recorded with a timestamp, shown on screen, and persisted in
-// localStorage: if iOS kills the webview for memory mid-conversion,
-// the log survives the reload and shows the last step reached — the
-// user screenshots it instead of reporting silence.
-const DIAG_KEY = "topox-dwg-diag-v1";
-interface DiagEntry { at: string; msg: string }
-
-function loadDiag(): DiagEntry[] {
-  try {
-    const raw = window.localStorage.getItem(DIAG_KEY);
-    const parsed = raw ? JSON.parse(raw) as unknown : null;
-    if (Array.isArray(parsed)) {
-      return parsed.filter(
-        (e): e is DiagEntry =>
-          !!e && typeof e === "object"
-          && typeof (e as DiagEntry).at === "string"
-          && typeof (e as DiagEntry).msg === "string",
-      ).slice(-80);
-    }
-  } catch {
-    // storage unavailable; the in-memory log still works
-  }
-  return [];
-}
-
-function diagTime(): string {
-  const d = new Date();
-  const pad = (v: number) => String(v).padStart(2, "0");
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
 
 /** Race an await against a deadline so nothing can hang silently. */
 function withDeadline<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -299,8 +267,6 @@ export function DxfScreen({
   const [picked, setPicked] = useState<{
     name: string; sizeMb: string; type: string;
   } | null>(null);
-  const [diag, setDiag] = useState<DiagEntry[]>(loadDiag);
-  const diagRef = useRef(diag);
   const [testState, setTestState] = useState<{
     status: "idle" | "running" | "ok" | "failed"; message: string;
   }>({ status: "idle", message: "" });
@@ -487,25 +453,7 @@ export function DxfScreen({
     return () => ro.disconnect();
   }, [drawing]);
 
-  const log = (msg: string) => {
-    const next = [...diagRef.current, { at: diagTime(), msg }].slice(-80);
-    diagRef.current = next;
-    setDiag(next);
-    try {
-      window.localStorage.setItem(DIAG_KEY, JSON.stringify(next));
-    } catch {
-      // storage unavailable; the in-memory log still works
-    }
-  };
-  const clearDiag = () => {
-    diagRef.current = [];
-    setDiag([]);
-    try {
-      window.localStorage.removeItem(DIAG_KEY);
-    } catch {
-      // ignore
-    }
-  };
+  const log = (_msg: string) => {};
 
   const probeEngine = () => {
     setEngine({ status: "loading", via: null, error: null });
@@ -1040,7 +988,7 @@ export function DxfScreen({
 
   // «اختبار المحرك»: convert the tiny embedded DWG sample and parse
   // the result, proving engine + CDN/worker + parser on this device
-  // without the user's file. Every step lands in the diagnostic log.
+  // without the user file.
   const testEngine = async () => {
     if (testState.status === "running") return;
     setTestState({ status: "running", message: t("جارٍ اختبار المحرك…") });
@@ -2393,38 +2341,6 @@ ${all.join(", ")}`, currentLayer)?.trim();
           </Card>
         )}
 
-        <Card className={`!p-4 ${drawing && !showDetails ? "hidden" : ""}`}>
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 font-bold">
-              <Activity size={20} aria-hidden /> {t("سجل التشخيص")}
-            </h2>
-            <button
-              type="button"
-              onClick={clearDiag}
-              aria-label={t("مسح السجل")}
-              className="flex items-center gap-1 rounded-full px-3 py-2 text-sm font-bold text-[var(--dim)] ring-1 ring-[var(--border)] active:scale-95"
-            >
-              <Trash2 size={16} aria-hidden /> {t("مسح السجل")}
-            </button>
-          </div>
-          <p className="mt-1 text-xs text-[var(--dim)]">
-            {t("صوّر هذا السجل وأرسله إذا لم يفتح الملف، فهو يبيّن آخر خطوة وصل إليها التطبيق.")}
-          </p>
-          <div
-            role="log"
-            aria-label={t("سجل التشخيص")}
-            className="mt-2 max-h-56 overflow-y-auto rounded-xl bg-[var(--surface-alt)] p-3 font-mono text-[11px] leading-relaxed ring-1 ring-[var(--border)]"
-          >
-            {diag.length === 0
-              ? <p className="text-[var(--dim)]">—</p>
-              : diag.map((entry, i) => (
-                <p key={i} dir="auto" className="break-words">
-                  <span className="num text-[var(--dim)]">{entry.at}</span>{" "}
-                  <span>{entry.msg}</span>
-                </p>
-              ))}
-          </div>
-        </Card>
 
         {!drawing && !parsing && !converting && (
           <GhostButton onClick={() => void load(new TextEncoder().encode(SAMPLE_DXF), "exemple-parcelle.dxf")}>
