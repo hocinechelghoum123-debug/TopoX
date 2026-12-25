@@ -15,14 +15,14 @@ export function ScreenHeader({
 }) {
   const { t } = useT();
   return (
-    <header className="no-print sticky top-0 z-20 -mx-4 mb-4 border-b border-[var(--border)] bg-[var(--bg)]/95 px-4 pb-3 pt-safe backdrop-blur">
+    <header className="no-print sticky top-0 z-20 -mx-4 mb-4 border-b border-[var(--border)] bg-[var(--bg)]/90 px-4 pb-3 pt-safe backdrop-blur-xl sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
       <div className="flex flex-wrap items-center gap-2 pt-3">
         {onBack && (
           <button
             type="button"
             onClick={onBack}
             aria-label={t("رجوع")}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-sm ring-1 ring-[var(--border)] active:scale-95"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] card-premium ring-1 ring-[var(--border)] hover:ring-[var(--navy-2)]/40 active:scale-95"
           >
             <ChevronRight size={22} aria-hidden className="ltr:rotate-180" />
           </button>
@@ -42,7 +42,7 @@ export function AddButton({ label, onClick }: { label: string; onClick: () => vo
     <button
       type="button"
       onClick={onClick}
-      className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-4 py-2 font-semibold text-[var(--on-accent)] shadow-sm active:scale-95"
+      className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-4 py-2 font-bold text-[var(--on-accent)] card-premium hover:brightness-[1.03] active:scale-95"
     >
       <Plus size={18} aria-hidden />
       {label}
@@ -52,7 +52,7 @@ export function AddButton({ label, onClick }: { label: string; onClick: () => vo
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <section className={`rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm ring-1 ring-[var(--border)] ${className}`}>
+    <section className={`card-premium rounded-[var(--radius-lg)] bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5 ${className}`}>
       {children}
     </section>
   );
@@ -75,7 +75,7 @@ export function Field({
 }
 
 export const inputClass =
-  "w-full rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2.5 text-base text-[var(--text)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40";
+  "w-full rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2.5 text-base text-[var(--text)] outline-none hover:border-[var(--navy-2)]/50 focus:border-[var(--navy-2)] focus:bg-[var(--surface)] focus:ring-4 focus:ring-[var(--accent)]/25";
 export const numInputClass = `${inputClass} num text-left`;
 
 export function PrimaryButton({
@@ -91,7 +91,7 @@ export function PrimaryButton({
       type={type}
       onClick={onClick}
       disabled={disabled}
-      className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-base font-bold text-[var(--on-accent)] shadow-sm transition active:scale-[0.98] disabled:opacity-50"
+      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-4 py-3 text-base font-bold text-[var(--on-accent)] card-premium hover:brightness-[1.03] active:scale-[0.98] disabled:opacity-50"
     >
       {children}
     </button>
@@ -111,7 +111,7 @@ export function GhostButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-semibold ring-1 transition active:scale-[0.98] disabled:opacity-50 ${
+      className={`flex items-center justify-center gap-2 rounded-2xl px-4 py-2.5 font-semibold ring-1 hover:bg-[var(--surface-alt)] active:scale-[0.98] disabled:opacity-50 ${
         danger
           ? "text-[var(--danger)] ring-[var(--danger)]/40"
           : "text-[var(--text)] ring-[var(--border)]"
@@ -140,7 +140,7 @@ export function EmptyState({
   onAction?: () => void;
 }) {
   return (
-    <div className="rounded-[var(--radius)] border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-4 py-6 text-center">
+    <div className="card-premium rounded-[var(--radius-lg)] border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-4 py-6 text-center">
       <EmptyStateArt />
       <p className="mt-2 text-lg font-bold text-[var(--text)]">{title}</p>
       <p className="mx-auto mt-1 max-w-sm text-sm text-[var(--dim)]">{body}</p>
@@ -212,8 +212,8 @@ export function Modal({
 }) {
   const { t } = useT();
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[var(--surface)] p-5 pb-safe-offset-5 shadow-xl sm:rounded-3xl">
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="max-h-[92dvh] w-full max-w-xl overflow-y-auto modal-enter rounded-t-[28px] bg-[var(--surface)] p-5 pb-safe-offset-5 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] sm:rounded-[28px] sm:p-6">
         <div className="mb-4 flex items-center justify-between gap-2">
           <h2 className="text-lg font-bold text-[var(--text)]">{title}</h2>
           <button

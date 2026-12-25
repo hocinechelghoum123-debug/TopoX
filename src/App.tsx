@@ -261,7 +261,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
     <div dir={dir} className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <main className={dxfFull
         ? "h-dvh w-full overflow-hidden"
-        : `mx-auto w-full max-w-3xl px-4 ${state.settings.subscription.previewMode ? "pb-safe-offset-64" : "pb-safe-offset-36"}`}>
+        : `mx-auto w-full max-w-3xl px-4 sm:px-6 lg:max-w-5xl lg:px-8 ${state.settings.subscription.previewMode ? "pb-safe-offset-64" : "pb-safe-offset-36"}`}>
         {!dxfFull && <OfflineBanner cachedAt={cachedAt} />}
         {!dxfFull && <UpdateBanner />}
         {route.kind === "home" && <PwaBanner />}
@@ -269,6 +269,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
           <ReminderBanner state={state} onOpen={() => go({ kind: "notes" })} />
         )}
         <Suspense fallback={<ScreenFallback />}>
+        <div key={route.kind} className={dxfFull ? undefined : "screen-enter"}>
         {route.kind === "home" && <Home state={state} go={go} onChangeLang={onChangeLang} />}
         {route.kind === "project" && (
           <ProjectDetail state={state} id={route.id} go={go} />
@@ -395,6 +396,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
             onChangeLang={onChangeLang}
           />
         )}
+        </div>
         </Suspense>
       </main>
       {route.kind !== "subscription" && !dxfFull && <PreviewBar state={state} />}
@@ -471,7 +473,7 @@ function BottomNav({ tab, go, sketches }: { tab: string; go: (r: Route) => void;
       className={`flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-0 py-1.5 text-[10.5px] font-semibold transition active:scale-95 sm:text-[11px] ${
         tab === key
           ? "bg-[var(--success)]/12 text-[var(--success)]"
-          : "text-[var(--dim)]"
+          : "text-[var(--dim)] hover:bg-[var(--surface-alt)] hover:text-[var(--text)]"
       }`}
     >
       <span className={`flex h-8 w-10 items-center justify-center rounded-full ${tab === key ? "bg-[var(--success)]/16" : ""}`}>
@@ -563,7 +565,7 @@ function BottomNav({ tab, go, sketches }: { tab: string; go: (r: Route) => void;
       )}
       <nav
         aria-label={t("التنقل الرئيسي")}
-        className="no-print fixed inset-x-2 bottom-safe-offset-3 z-30 mx-auto max-w-3xl rounded-[26px] bg-[var(--surface)]/96 p-1.5 shadow-[0_10px_36px_rgba(11,93,59,0.22)] ring-1 ring-[var(--border)] backdrop-blur sm:inset-x-3"
+        className="no-print fixed inset-x-2 bottom-safe-offset-3 z-30 mx-auto max-w-3xl rounded-[26px] bg-[var(--surface)]/92 p-1.5 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] backdrop-blur-xl sm:inset-x-3 lg:max-w-2xl"
       >
         <div className="flex items-stretch gap-0.5">
           {item("home", t("المشاريع"), <FolderOpen size={22} aria-hidden />, { kind: "home" })}

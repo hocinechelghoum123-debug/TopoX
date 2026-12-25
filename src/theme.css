@@ -41,7 +41,11 @@
   --success: #15803d;
   --danger: #dc2626;
   --danger-bg: #fef2f2;
-  --radius: 16px;
+  --radius: 18px;
+  --radius-lg: 24px;
+  --shadow-card: 0 1px 2px rgba(11,93,59,.05), 0 10px 30px -12px rgba(11,93,59,.16);
+  --shadow-pop: 0 18px 48px -12px rgba(11,93,59,.32);
+  --ease-premium: cubic-bezier(.22,.9,.28,1);
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-alt);
   --space-muted: var(--dim);
@@ -66,6 +70,8 @@
     --success: #4ade80;
     --danger: #f87171;
     --danger-bg: #2a1414;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.35), 0 12px 32px -12px rgba(0,0,0,.55);
+    --shadow-pop: 0 18px 48px -12px rgba(0,0,0,.65);
   }
 }
 
@@ -87,6 +93,8 @@
   --success: #4ade80;
   --danger: #f87171;
   --danger-bg: #2a1414;
+  --shadow-card: 0 1px 2px rgba(0,0,0,.35), 0 12px 32px -12px rgba(0,0,0,.55);
+  --shadow-pop: 0 18px 48px -12px rgba(0,0,0,.65);
 }
 :root[data-theme="day"] {
   color-scheme: light;
@@ -209,3 +217,26 @@ input, select, textarea {
     margin: 14mm;
   }
 }
+
+/* Premium pass: consistent motion, focus and surface treatment.
+   Identity unchanged — green/white/yellow total-station palette. */
+@keyframes screen-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.screen-enter { animation: screen-enter .32s var(--ease-premium) both; }
+@keyframes modal-enter { from { opacity: 0; transform: translateY(16px) scale(.99); } to { opacity: 1; transform: none; } }
+.modal-enter { animation: modal-enter .28s var(--ease-premium) both; }
+@media (prefers-reduced-motion: reduce) {
+  .screen-enter, .modal-enter { animation: none; }
+  *, *::before, *::after { transition-duration: .01ms !important; }
+}
+button, a, input, select, textarea, summary {
+  transition: transform .16s var(--ease-premium), background-color .18s ease,
+    color .18s ease, box-shadow .2s ease, border-color .18s ease, opacity .18s ease;
+}
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; }
+::selection { background: var(--accent); color: var(--on-accent); }
+.card-premium { box-shadow: var(--shadow-card); }
+@media (hover: hover) {
+  .card-premium:hover, .lift:hover { transform: translateY(-2px); box-shadow: var(--shadow-pop); }
+}
+body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+h1, h2, h3 { letter-spacing: -0.01em; }

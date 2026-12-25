@@ -268,15 +268,41 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
       <SubscriptionBanner state={state} onOpen={() => go({ kind: "subscription" })} />
       <ReminderBanner state={state} go={go} />
 
-      {/* 2×2 illustrated tool cards */}
-      <div className="mt-5 grid grid-cols-2 gap-3.5">
+      {/* Dashboard statistics: live counts from the user's own data. */}
+      <section aria-label={t("نظرة سريعة")} className="mt-5">
+        <h2 className="mb-2.5 text-lg font-bold">{t("نظرة سريعة")}</h2>
+        <div className="grid grid-cols-4 gap-2.5 sm:gap-3.5">
+          {[
+            { label: t("المشاريع"), value: state.projects.length, route: { kind: "home" } as Route },
+            { label: t("النقاط"), value: state.points.length, route: { kind: "home" } as Route },
+            { label: t("التقارير"), value: state.calculations.length, route: { kind: "reports" } as Route },
+            { label: t("العملاء"), value: state.clients.length, route: { kind: "clients" } as Route },
+          ].map((stat) => (
+            <button
+              key={stat.label}
+              type="button"
+              onClick={() => go(stat.route)}
+              aria-label={`${stat.label}: ${stat.value}`}
+              className="card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] px-2 py-3.5 text-center ring-1 ring-[var(--border)] active:scale-[0.97] sm:py-4"
+            >
+              <span className="num block text-[22px] font-bold leading-none text-[var(--navy-2)] sm:text-[26px]">{stat.value}</span>
+              <span className="mt-1.5 block truncate text-[12px] font-semibold text-[var(--dim)] sm:text-[13px]">{stat.label}</span>
+              <span aria-hidden className="mx-auto mt-2 block h-1 w-7 rounded-full bg-[var(--accent)]" />
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <h2 className="mb-2.5 mt-7 text-lg font-bold">{t("وصول سريع")}</h2>
+      {/* 2×2 illustrated tool cards (4 across on desktop) */}
+      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         {tools.map((tool) => (
           <button
             key={tool.title}
             type="button"
             onClick={() => go(tool.route)}
             aria-label={tool.title}
-            className="overflow-hidden rounded-[22px] bg-[var(--surface)] text-start shadow-[0_6px_22px_rgba(11,93,59,0.10)] ring-1 ring-[var(--border)] transition active:scale-[0.98]"
+            className="card-premium lift overflow-hidden rounded-[var(--radius-lg)] bg-[var(--surface)] text-start ring-1 ring-[var(--border)] active:scale-[0.98]"
             style={{ borderBottom: `4px solid ${tool.accent}` }}
           >
             <span className={`block aspect-[200/118] w-full p-2 ${tool.tint}`}>
@@ -300,7 +326,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         type="button"
         onClick={() => go(locked ? { kind: "subscription", lockedNotice: true } : { kind: "dxf" })}
         aria-label={t("قراءة DXF / DWG")}
-        className="mt-3.5 flex w-full items-center gap-3 overflow-hidden rounded-[22px] bg-[var(--navy)] p-3 text-start text-[var(--on-navy)] shadow-[0_8px_24px_rgba(11,93,59,0.28)] transition active:scale-[0.99]"
+        className="mt-3.5 flex w-full items-center gap-3 overflow-hidden lift rounded-[var(--radius-lg)] bg-[var(--navy)] p-3 text-start text-[var(--on-navy)] shadow-[var(--shadow-pop)] active:scale-[0.99] sm:p-4"
         style={{ borderBottom: "4px solid #F5C400" }}
       >
         <span className="block h-[76px] w-[118px] shrink-0 overflow-hidden rounded-2xl bg-[#EFF9F1] p-1 dark:bg-[#102B1E]">
@@ -327,7 +353,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         type="button"
         onClick={() => go({ kind: "clients" })}
         aria-label={t("العملاء")}
-        className="mt-3.5 flex w-full items-center gap-3 rounded-[22px] bg-[var(--surface)] p-3.5 text-start shadow-[0_6px_22px_rgba(11,93,59,0.10)] ring-1 ring-[var(--border)] transition active:scale-[0.99]"
+        className="mt-3.5 flex w-full items-center gap-3 card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] p-3.5 text-start ring-1 ring-[var(--border)] active:scale-[0.99] sm:p-4"
         style={{ borderBottom: "4px solid #0E7A4F" }}
       >
         <span className="h-12 w-12 shrink-0 overflow-hidden rounded-2xl">
@@ -351,7 +377,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
             <button
               type="button"
               onClick={() => go({ kind: "sketch", id: latestSketch.id })}
-              className="flex w-full items-center gap-3.5 rounded-[22px] bg-[var(--surface)] p-3 text-start shadow-[0_6px_22px_rgba(11,93,59,0.08)] ring-1 ring-[var(--border)] active:scale-[0.99]"
+              className="flex w-full items-center gap-3.5 card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] p-3 text-start ring-1 ring-[var(--border)] active:scale-[0.99]"
               aria-label={t(`متابعة كروكي ${latestSketch.name}`)}
             >
               <SketchPreview
@@ -379,7 +405,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
       <section className="mt-7">
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <h2 className="text-lg font-bold">
-            {t("المشاريع")} <span className="text-[var(--dim)]">·</span>{" "}
+            {t("مشاريع حديثة")} <span className="text-[var(--dim)]">·</span>{" "}
             <span className="num">{state.projects.length}</span>
           </h2>
           <button
@@ -405,7 +431,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
             onAction={newProject}
           />
         ) : (
-          <div className="space-y-3">
+          <div className="grid gap-3 md:grid-cols-2">
             {state.projects.map((p) => (
               <ProjectCard key={p.id} project={p} state={state} onOpen={() => go({ kind: "project", id: p.id })} />
             ))}

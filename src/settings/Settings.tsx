@@ -50,7 +50,7 @@ function Segmented<T extends string>({
             className={`flex min-h-11 items-center gap-1.5 rounded-xl px-3.5 font-bold ring-1 transition active:scale-[0.97] ${
               value === o.value
                 ? "bg-[var(--navy)] text-[var(--on-navy)] ring-[var(--navy)]"
-                : "bg-[var(--surface)] text-[var(--text)] ring-[var(--border)]"
+                : "bg-[var(--surface)] text-[var(--text)] ring-[var(--border)] hover:bg-[var(--surface-alt)] hover:ring-[var(--navy-2)]/40"
             }`}
           >
             {o.label}
@@ -82,7 +82,7 @@ function Toggle({
         aria-label={label}
         onClick={() => onChange(!checked)}
         className={`relative h-9 w-16 shrink-0 rounded-full transition active:scale-95 ${
-          checked ? "bg-[var(--accent)]" : "bg-[var(--border)]"
+          checked ? "bg-[var(--navy-2)]" : "bg-[var(--border)]"
         }`}
       >
         <span
@@ -766,7 +766,7 @@ export function SettingsScreen({
           type="button"
           onClick={onSubscription}
           aria-label={`${t("الفترة التجريبية")} — ${trialSummary}`}
-          className="flex w-full items-center gap-3 rounded-[var(--radius)] bg-[var(--accent)]/15 p-4 text-start ring-1 ring-[var(--accent)]/50 transition active:scale-[0.99]"
+          className="card-premium lift flex w-full items-center gap-3 rounded-[var(--radius-lg)] bg-[var(--accent)]/15 p-4 text-start ring-1 ring-[var(--accent)]/50 active:scale-[0.99] sm:p-5"
         >
           <span className="h-12 w-12 shrink-0 overflow-hidden rounded-2xl">
             <SurveyGlyph kind="subscription" />
