@@ -31,7 +31,7 @@ function topoxPwa(): Plugin {
         .map((name) => `/${name}`)
         .sort();
       const precache = [
-        "/", "/index.html", "/manifest.webmanifest", "/favicon.svg",
+        "/", "/index.html", "/landing", "/manifest.webmanifest", "/favicon.svg",
         "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png",
         "/apple-touch-icon.png", ...assets,
       ];

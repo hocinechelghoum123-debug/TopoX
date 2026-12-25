@@ -413,6 +413,24 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         )}
       </section>
 
+      {/* Home footer: link to the marketing landing page, e.g. to
+          share TOPOX with another surveyor. */}
+      <footer className="mt-9 border-t border-[var(--border)] pt-4 text-center">
+        <a
+          href="/landing"
+          className="inline-flex min-h-11 items-center rounded-full px-4 font-bold text-[var(--accent-ink)] underline decoration-[var(--accent)] decoration-2 underline-offset-4 active:scale-95"
+        >
+          {lang === "fr"
+            ? "Découvrir TOPOX — page de présentation"
+            : lang === "en"
+              ? "Discover TOPOX — landing page"
+              : "اكتشف TOPOX — صفحة التعريف بالتطبيق"}
+        </a>
+        <p className="mt-1 text-[13px] font-semibold text-[var(--dim)]">
+          {t("منصة واحدة. كل حلول المساحة.")}
+        </p>
+      </footer>
+
       {helpOpen && <HelpSheet onClose={() => setHelpOpen(false)} go={go} />}
       {projectForm && (
         <ProjectForm

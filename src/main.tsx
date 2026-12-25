@@ -3,7 +3,7 @@
 // shows a reload button instead of a blank screen.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Component, StrictMode, type ReactNode } from "react";
+import { Component, StrictMode, Suspense, lazy, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { captureInstallPrompt, registerServiceWorker } from "./pwa";
@@ -77,11 +77,25 @@ if (!rootEl) {
   throw new Error("missing root element");
 }
 
+// Marketing landing page at /landing: lazy chunk (precached by the
+// service worker, so it also opens offline) and no app state loading,
+// so visitors see the page immediately. CTA links lead to "/" (app).
+const Landing = lazy(() =>
+  import("./landing/Landing").then((m) => ({ default: m.Landing })));
+const isLanding = window.location.pathname === "/landing"
+  || window.location.pathname === "/landing/";
+
 createRoot(rootEl).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BootErrorBoundary>
-        <App />
+        {isLanding ? (
+          <Suspense fallback={null}>
+            <Landing />
+          </Suspense>
+        ) : (
+          <App />
+        )}
       </BootErrorBoundary>
     </QueryClientProvider>
   </StrictMode>,
