@@ -65,10 +65,10 @@ export function ProjectsScreen({ state, go }: { state: State; go: (r: Route) => 
               <div
                 key={label}
                 className={`rounded-2xl p-3 text-center ring-1 ${alert
-                  ? "bg-red-50 ring-red-300 dark:bg-red-950/40 dark:ring-red-800"
+                  ? "bg-[var(--danger-bg)] ring-[var(--danger)]/30"
                   : "bg-[var(--surface-alt)] ring-[var(--border)]"}`}
               >
-                <p className={`num text-xl font-bold leading-snug ${alert ? "text-red-700 dark:text-red-300" : ""}`}>
+                <p className={`num text-xl font-bold leading-snug ${alert ? "text-[var(--danger)]" : ""}`}>
                   {value}
                 </p>
                 <p className="text-xs font-semibold text-[var(--dim)]">{label}</p>
@@ -111,7 +111,7 @@ export function ProjectsScreen({ state, go }: { state: State; go: (r: Route) => 
                     >
                       <span className="min-w-0 truncate font-semibold">{project.name}</span>
                       <span className={`num shrink-0 text-sm font-bold ${daysLeft <= 7
-                        ? "text-amber-700 dark:text-amber-300" : "text-[var(--dim)]"}`}>
+                        ? "text-[var(--warning)]" : "text-[var(--dim)]"}`}>
                         {project.deadline ? formatDate(lang, project.deadline) : ""}
                         {" · "}
                         {daysLeft === 0
@@ -125,7 +125,7 @@ export function ProjectsScreen({ state, go }: { state: State; go: (r: Route) => 
             </div>
           )}
           {dash.overdue > 0 && (
-            <p className="mt-3 flex items-center gap-2 rounded-xl bg-red-50 px-3 py-2 text-sm font-semibold text-red-800 ring-1 ring-red-300 dark:bg-red-950/40 dark:text-red-200 dark:ring-red-800">
+            <p className="mt-3 flex items-center gap-2 rounded-xl bg-[var(--danger-bg)] px-3 py-2 text-sm font-semibold text-[var(--danger)] ring-1 ring-[var(--danger)]/30">
               <AlertTriangle size={17} aria-hidden className="shrink-0" />
               {t3(L(
                 `${dash.overdue} مشروع تجاوز أجل تسليمه — رتّب حسب الأجل لرؤيتها أولاً.`,

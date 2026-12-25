@@ -190,7 +190,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
           overlapped by the shell header. */}
       <header>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <h1 className="min-w-0 flex-1 basis-44 text-[24px] font-bold leading-snug text-[var(--text)] sm:text-[27px]">
+          <h1 className="min-w-0 flex-1 basis-44 text-2xl font-bold leading-snug text-[var(--text)] sm:text-3xl">
             {greeting}{lang !== "ar" && <span className="text-[var(--accent-ink)]">, {t("يا حسين")}</span>}
           </h1>
           <div className="flex shrink-0 items-center gap-2">
@@ -198,7 +198,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
               type="button"
               onClick={() => setHelpOpen(true)}
               aria-label={t("المساعدة")}
-              className="flex h-11 items-center gap-1.5 rounded-full bg-[var(--surface)] px-3 font-bold text-[var(--accent-ink)] shadow-sm ring-1 ring-[var(--accent)]/60 active:scale-95"
+              className="flex h-11 items-center gap-1.5 rounded-full bg-[var(--surface)] px-3 font-bold text-[var(--text)] ring-1 ring-[var(--border)] active:scale-95"
             >
               <CircleHelp size={20} aria-hidden />
               {t("المساعدة")}
@@ -225,7 +225,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         <div
           role="group"
           aria-label={t("لغة الواجهة")}
-          className="mt-3 flex w-full max-w-sm items-center gap-1 rounded-full bg-[var(--navy)] p-1 shadow-sm"
+          className="mt-4 flex w-full max-w-sm items-center gap-1 rounded-full bg-[var(--surface)] p-1 ring-1 ring-[var(--border)]"
         >
           {([
             { code: "ar", label: "عربي" },
@@ -240,8 +240,8 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
               aria-label={`${t("لغة الواجهة")}: ${option.label}`}
               className={`flex h-11 min-w-14 flex-1 items-center justify-center rounded-full px-3 text-sm font-bold active:scale-95 ${
                 lang === option.code
-                  ? "bg-[var(--accent)] text-[var(--on-accent)]"
-                  : "text-[var(--accent)]"
+                  ? "bg-[var(--navy)] text-[var(--on-navy)]"
+                  : "text-[var(--dim)] hover:text-[var(--text)]"
               }`}
             >
               {option.label}
@@ -270,7 +270,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
       <SubscriptionBanner state={state} onOpen={() => go({ kind: "subscription" })} />
       <ReminderBanner state={state} go={go} />
 
-      <h2 className="mb-2.5 mt-5 text-lg font-bold">{t("وصول سريع")}</h2>
+      <h2 className="eyebrow mb-3 mt-6">{t("وصول سريع")}</h2>
       {/* 2×2 illustrated tool cards (4 across on desktop) */}
       <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         {tools.map((tool) => (
@@ -280,13 +280,13 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
             onClick={() => go(tool.route)}
             aria-label={tool.title}
             className="card-premium lift overflow-hidden rounded-[var(--radius-lg)] bg-[var(--surface)] text-start ring-1 ring-[var(--border)] active:scale-[0.98]"
-            style={{ borderBottom: `4px solid ${tool.accent}` }}
+            
           >
             <span className={`block aspect-[200/118] w-full p-2 ${tool.tint}`}>
               {tool.art}
             </span>
             <span className="block px-3.5 pb-3.5 pt-2.5">
-              <span className="block text-[17px] font-bold leading-snug">{tool.title}</span>
+              <span className="block text-base font-bold leading-snug">{tool.title}</span>
               <span className="mt-0.5 block text-[13px] leading-relaxed text-[var(--dim)]">{tool.desc}</span>
               {tool.badge && (
                 <span className="mt-2 inline-block rounded-full bg-[var(--accent)]/20 px-2 py-0.5 text-xs font-bold text-[var(--accent-ink)]">
@@ -304,13 +304,12 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         onClick={() => go(locked ? { kind: "subscription", lockedNotice: true } : { kind: "dxf" })}
         aria-label={t("قراءة DXF / DWG")}
         className="mt-3.5 flex w-full items-center gap-3 overflow-hidden lift rounded-[var(--radius-lg)] bg-[var(--navy)] p-3 text-start text-[var(--on-navy)] shadow-[var(--shadow-pop)] active:scale-[0.99] sm:p-4"
-        style={{ borderBottom: "4px solid #F5C400" }}
       >
         <span className="block h-[76px] w-[118px] shrink-0 overflow-hidden rounded-2xl bg-[#EFF9F1] p-1 dark:bg-[#102B1E]">
           <DxfPlanArt label={t("قراءة DXF / DWG")} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-2 text-[17px] font-bold leading-snug">
+          <span className="flex flex-wrap items-center gap-2 text-base font-bold leading-snug">
             {t("قراءة DXF / DWG")}
             {locked && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-2 py-0.5 text-xs font-bold text-[var(--on-accent)]">
@@ -331,13 +330,12 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         onClick={() => go({ kind: "field" })}
         aria-label={t3(L("الرفع الميداني GPS", "Levé terrain GPS", "Field surveying GPS"))}
         className="mt-3.5 flex w-full items-center gap-3 card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] p-3.5 text-start ring-1 ring-[var(--border)] active:scale-[0.99] sm:p-4"
-        style={{ borderBottom: "4px solid #F5C400" }}
       >
         <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--navy)] text-[var(--accent)]">
           <Satellite size={26} aria-hidden />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[17px] font-bold leading-snug">
+          <span className="block text-base font-bold leading-snug">
             {t3(L("الرفع الميداني GPS", "Levé terrain GPS", "Field surveying GPS"))}
           </span>
           <span className="mt-0.5 block text-sm leading-relaxed text-[var(--dim)]">
@@ -356,13 +354,12 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         onClick={() => go({ kind: "clients" })}
         aria-label={t("العملاء")}
         className="mt-3.5 flex w-full items-center gap-3 card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] p-3.5 text-start ring-1 ring-[var(--border)] active:scale-[0.99] sm:p-4"
-        style={{ borderBottom: "4px solid #0E7A4F" }}
       >
         <span className="h-12 w-12 shrink-0 overflow-hidden rounded-2xl">
           <SurveyGlyph kind="clients" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[17px] font-bold leading-snug">
+          <span className="block text-base font-bold leading-snug">
             {t("العملاء")} <span className="num text-[var(--dim)]">· {state.clients.length}</span>
           </span>
           <span className="mt-0.5 block text-sm leading-relaxed text-[var(--dim)]">
@@ -374,7 +371,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
       {/* Continue where you left off */}
       {(latestSketch || latestProject) && (
         <section className="mt-7">
-          <h2 className="mb-2.5 text-lg font-bold">{t("تابع من حيث توقفت")}</h2>
+          <h2 className="eyebrow mb-3">{t("تابع من حيث توقفت")}</h2>
           {latestSketch ? (
             <button
               type="button"
@@ -387,7 +384,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
                 className="h-[76px] w-[104px] shrink-0 rounded-2xl object-cover ring-1 ring-[var(--border)]"
               />
               <span className="min-w-0">
-                <span className="flex flex-wrap items-center gap-2 text-[17px] font-bold leading-snug">
+                <span className="flex flex-wrap items-center gap-2 text-base font-bold leading-snug">
                   {latestSketch.name}
                   {latestSketch.isExample && <ExampleBadge />}
                 </span>
@@ -414,14 +411,14 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
             <button
               type="button"
               onClick={() => go({ kind: "projects" })}
-              className="flex h-11 items-center rounded-full bg-[var(--navy)] px-4 font-bold text-[var(--on-navy)] active:scale-95"
+              className="flex h-11 items-center rounded-full bg-[var(--surface)] px-4 font-bold text-[var(--text)] ring-1 ring-[var(--border)] active:scale-95"
             >
               {t3(L("إدارة المشاريع", "Gestion des projets", "Manage projects"))}
             </button>
             <button
               type="button"
               onClick={newProject}
-              className="flex h-11 items-center gap-1.5 rounded-full bg-[var(--surface)] px-4 font-bold text-[var(--accent-ink)] shadow-sm ring-1 ring-[var(--accent)]/70 active:scale-95"
+              className="flex h-11 items-center gap-1.5 rounded-full bg-[var(--navy)] px-4 font-bold text-[var(--on-navy)] active:scale-95"
             >
               <Plus size={19} aria-hidden />
               {t("مشروع جديد")}
@@ -503,7 +500,7 @@ export function FloatingButton({ prefs, go }: { prefs: ReturnType<typeof mergePr
   return (
     <div className="no-print fixed bottom-safe-offset-32 end-4 z-30 flex flex-col items-end gap-2">
       {open && (
-        <div className="flex flex-col gap-1.5 rounded-[22px] bg-[var(--surface)] p-2 shadow-[0_12px_36px_rgba(11,93,59,0.28)] ring-1 ring-[var(--border)]">
+        <div className="flex flex-col gap-1.5 rounded-[20px] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)]">
           {actions.map((a) => (
             <button
               key={a.label}
@@ -525,7 +522,7 @@ export function FloatingButton({ prefs, go }: { prefs: ReturnType<typeof mergePr
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         style={{ width: size, height: size, opacity: prefs.floatingOpacity / 100 }}
-        className="flex items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)] shadow-[0_10px_28px_rgba(245,158,11,0.5)] ring-2 ring-white/60 transition active:scale-95"
+        className="flex items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)] shadow-[var(--shadow-pop)] ring-1 ring-black/10 transition active:scale-95"
       >
         {open ? <X size={26} aria-hidden /> : <Plus size={28} aria-hidden />}
       </button>
@@ -556,7 +553,7 @@ function ReminderBanner({ state, go }: { state: State; go: (r: Route) => void })
     }
   };
   return (
-    <div className="mt-4 flex items-center gap-3 rounded-[22px] bg-[var(--navy)] p-3.5 text-[var(--on-navy)] shadow-sm">
+    <div className="mt-4 flex items-center gap-3 rounded-[20px] bg-[var(--navy)] p-3.5 text-[var(--on-navy)] shadow-sm">
       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-[var(--accent)]">
         <Bell size={22} aria-hidden />
       </span>

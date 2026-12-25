@@ -178,7 +178,7 @@ export function App() {
         <div className="flex flex-col items-center">
           <TopoxLogo size={76} label="TOPOX" />
           <p dir="ltr" className="mt-3 text-[30px] font-bold tracking-[0.16em] text-[var(--navy)]">
-            TOP<span className="text-[#D9A800]">O</span>X
+            TOP<span className="text-[var(--accent-ink)]">O</span>X
           </p>
           <p className="mt-1 font-semibold text-[var(--dim)]">{t(TAGLINE_KEY)}</p>
           <p className="mt-3 text-[var(--dim)]">{t("جارٍ تحميل مشاريعك وأدواتك…")}</p>
@@ -548,7 +548,7 @@ function BottomNav({ tab, go, sketches }: { tab: string; go: (r: Route) => void;
             tabIndex={-1}
             role="menu"
             aria-label={t("قائمة الرسم")}
-            className="sketch-menu-pop no-print fixed inset-x-4 bottom-safe-offset-24 z-50 mx-auto max-w-sm rounded-[22px] bg-[var(--surface)] p-2 shadow-[0_18px_44px_rgba(11,93,59,0.28)] ring-1 ring-[var(--border)] outline-none"
+            className="sketch-menu-pop no-print fixed inset-x-4 bottom-safe-offset-24 z-50 mx-auto max-w-sm rounded-[20px] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] outline-none"
           >
             <div className="flex items-center justify-between px-3 pb-1 pt-1.5">
               <span className="font-bold text-[var(--text)]">{t("رسم سريع")}</span>
@@ -589,7 +589,7 @@ function BottomNav({ tab, go, sketches }: { tab: string; go: (r: Route) => void;
       )}
       <nav
         aria-label={t("التنقل الرئيسي")}
-        className="no-print fixed inset-x-2 bottom-safe-offset-3 z-30 mx-auto max-w-3xl rounded-[26px] bg-[var(--surface)]/92 p-1.5 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] backdrop-blur-xl sm:inset-x-3 lg:max-w-2xl"
+        className="no-print fixed inset-x-2 bottom-safe-offset-3 z-30 mx-auto max-w-3xl rounded-[22px] bg-[var(--surface)]/94 p-1.5 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] backdrop-blur-xl sm:inset-x-3 lg:max-w-2xl"
       >
         <div className="flex items-stretch gap-0.5">
           {item("home", t("المشاريع"), <FolderOpen size={22} aria-hidden />, { kind: "home" })}

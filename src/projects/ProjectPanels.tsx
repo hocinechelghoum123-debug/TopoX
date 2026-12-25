@@ -128,9 +128,9 @@ export function ProjectManagePanel({ state, project }: { state: State; project: 
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
         {dl && (
           <span className={dl.tone === "red"
-            ? "font-bold text-red-700 dark:text-red-300"
+            ? "font-bold text-[var(--danger)]"
             : dl.tone === "amber"
-              ? "font-bold text-amber-700 dark:text-amber-300"
+              ? "font-bold text-[var(--warning)]"
               : "text-[var(--dim)]"}>
             {dl.text}
           </span>
@@ -151,7 +151,7 @@ export function ProjectManagePanel({ state, project }: { state: State; project: 
         )}
         {summary.budget !== null && (
           <span className={summary.overBudget
-            ? "font-bold text-red-700 dark:text-red-300" : "text-[var(--dim)]"}>
+            ? "font-bold text-[var(--danger)]" : "text-[var(--dim)]"}>
             {t3(L("المصاريف", "Dépenses", "Expenses"))}: {fmtDA(summary.total, lang)}
             {" / "}{fmtDA(summary.budget, lang)}
             {summary.budgetUsedPct !== null && <> ({summary.budgetUsedPct}%)</>}
@@ -302,7 +302,7 @@ export function ExpensesPanel({ state, project }: { state: State; project: Proje
       </div>
       {summary.budget !== null && (
         <p className={`mb-3 text-sm ${summary.overBudget
-          ? "font-bold text-red-700 dark:text-red-300" : "text-[var(--dim)]"}`}>
+          ? "font-bold text-[var(--danger)]" : "text-[var(--dim)]"}`}>
           {t3(L("المبلغ المتفق عليه", "Montant convenu", "Agreed amount"))}: {fmtDA(summary.budget, lang)}
           {" · "}
           {summary.overBudget

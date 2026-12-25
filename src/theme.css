@@ -26,12 +26,12 @@
    body text on white; --accent-ink is the readable dark-yellow for text. */
 :root {
   color-scheme: light dark;
-  --bg: #edf4ee;
+  --bg: #f1f5f1;
   --surface: #ffffff;
-  --surface-alt: #f3f8f3;
+  --surface-alt: #f6f9f6;
   --text: #10231a;
   --dim: #4d6357;
-  --border: #cfe0d4;
+  --border: #dce7de;
   --navy: #0b5d3b;
   --navy-2: #0e7a4f;
   --accent: #f5c400;
@@ -41,10 +41,13 @@
   --success: #15803d;
   --danger: #dc2626;
   --danger-bg: #fef2f2;
-  --radius: 18px;
-  --radius-lg: 24px;
-  --shadow-card: 0 1px 2px rgba(11,93,59,.05), 0 10px 30px -12px rgba(11,93,59,.16);
-  --shadow-pop: 0 18px 48px -12px rgba(11,93,59,.32);
+  --warning: #92600a;
+  --warning-bg: #fdf6e0;
+  --success-bg: #e7f4ec;
+  --radius: 16px;
+  --radius-lg: 20px;
+  --shadow-card: 0 1px 2px rgba(16,35,26,.04), 0 8px 24px -16px rgba(16,35,26,.18);
+  --shadow-pop: 0 20px 48px -20px rgba(16,35,26,.35);
   --ease-premium: cubic-bezier(.22,.9,.28,1);
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-alt);
@@ -70,6 +73,9 @@
     --success: #4ade80;
     --danger: #f87171;
     --danger-bg: #2a1414;
+    --warning: #fbbf24;
+    --warning-bg: #2a2110;
+    --success-bg: #123524;
     --shadow-card: 0 1px 2px rgba(0,0,0,.35), 0 12px 32px -12px rgba(0,0,0,.55);
     --shadow-pop: 0 18px 48px -12px rgba(0,0,0,.65);
   }
@@ -93,6 +99,9 @@
   --success: #4ade80;
   --danger: #f87171;
   --danger-bg: #2a1414;
+    --warning: #fbbf24;
+    --warning-bg: #2a2110;
+    --success-bg: #123524;
   --shadow-card: 0 1px 2px rgba(0,0,0,.35), 0 12px 32px -12px rgba(0,0,0,.55);
   --shadow-pop: 0 18px 48px -12px rgba(0,0,0,.65);
 }
@@ -120,6 +129,9 @@
   --success: #006b2f;
   --danger: #b00020;
   --danger-bg: #ffe4e6;
+  --warning: #6b4500;
+  --warning-bg: #fff3c4;
+  --success-bg: #dff5e6;
 }
 :root[data-theme="sun"] body {
   font-weight: 600;
@@ -166,7 +178,7 @@ html {
 }
 
 body {
-  line-height: 1.8;
+  line-height: 1.65;
 }
 
 /* Latin numerals / coordinates inside Arabic text */
@@ -239,4 +251,20 @@ button, a, input, select, textarea, summary {
   .card-premium:hover, .lift:hover { transform: translateY(-2px); box-shadow: var(--shadow-pop); }
 }
 body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-h1, h2, h3 { letter-spacing: -0.01em; }
+/* Arabic script must never be letter-spaced; tighten Latin only. */
+:lang(fr) h1, :lang(fr) h2, :lang(en) h1, :lang(en) h2 { letter-spacing: -0.015em; }
+svg.lucide { stroke-width: 1.9; }
+/* Faint engineering grid over the app background (not the reader,
+   which paints its own full-screen canvas). */
+body {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--navy-2) 4%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--navy-2) 4%, transparent) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+:root[data-theme="sun"] body { background-image: none; }
+@media print { body { background-image: none; } }
+/* Section eyebrow: small label + hairline, replaces pill clutter. */
+.eyebrow { display:flex; align-items:center; gap:.65rem; font-size:.78rem; font-weight:700; letter-spacing:.04em; color:var(--dim); text-transform:uppercase; }
+.eyebrow::after { content:""; height:1px; flex:1; background:var(--border); }
+:lang(ar) .eyebrow { letter-spacing:0; text-transform:none; font-size:.85rem; }

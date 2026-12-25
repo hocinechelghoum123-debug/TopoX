@@ -22,13 +22,13 @@ export function ScreenHeader({
             type="button"
             onClick={onBack}
             aria-label={t("رجوع")}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] card-premium ring-1 ring-[var(--border)] hover:ring-[var(--navy-2)]/40 active:scale-95"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--surface)] text-[var(--text)] ring-1 ring-[var(--border)] hover:ring-[var(--navy-2)]/40 active:scale-95"
           >
             <ChevronRight size={22} aria-hidden className="ltr:rotate-180" />
           </button>
         )}
         <div className="min-w-0 flex-1 basis-40">
-          <h1 className="truncate text-xl font-bold leading-snug text-[var(--text)]">{title}</h1>
+          <h1 className="truncate text-[22px] font-bold leading-snug text-[var(--text)]">{title}</h1>
           {subtitle && <p className="text-sm leading-snug text-[var(--dim)]">{subtitle}</p>}
         </div>
         {action}
@@ -42,7 +42,7 @@ export function AddButton({ label, onClick }: { label: string; onClick: () => vo
     <button
       type="button"
       onClick={onClick}
-      className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-4 py-2 font-bold text-[var(--on-accent)] card-premium hover:brightness-[1.03] active:scale-95"
+      className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--navy)] px-4 py-2 font-bold text-[var(--on-navy)] shadow-[var(--shadow-card)] hover:bg-[var(--navy-2)] active:scale-95"
     >
       <Plus size={18} aria-hidden />
       {label}
@@ -75,7 +75,7 @@ export function Field({
 }
 
 export const inputClass =
-  "w-full rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2.5 text-base text-[var(--text)] outline-none hover:border-[var(--navy-2)]/50 focus:border-[var(--navy-2)] focus:bg-[var(--surface)] focus:ring-4 focus:ring-[var(--accent)]/25";
+  "w-full rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-base text-[var(--text)] outline-none hover:border-[var(--navy-2)]/50 focus:border-[var(--navy-2)] focus:bg-[var(--surface)] focus:ring-4 focus:ring-[var(--navy-2)]/15";
 export const numInputClass = `${inputClass} num text-left`;
 
 export function PrimaryButton({
@@ -91,7 +91,7 @@ export function PrimaryButton({
       type={type}
       onClick={onClick}
       disabled={disabled}
-      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-4 py-3 text-base font-bold text-[var(--on-accent)] card-premium hover:brightness-[1.03] active:scale-[0.98] disabled:opacity-50"
+      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--navy)] px-4 py-3 text-base font-bold text-[var(--on-navy)] shadow-[var(--shadow-card)] hover:bg-[var(--navy-2)] active:scale-[0.98] disabled:opacity-50"
     >
       {children}
     </button>
@@ -140,7 +140,7 @@ export function EmptyState({
   onAction?: () => void;
 }) {
   return (
-    <div className="card-premium rounded-[var(--radius-lg)] border-2 border-dashed border-[var(--border)] bg-[var(--surface)] px-4 py-6 text-center">
+    <div className="rounded-[var(--radius-lg)] border border-dashed border-[var(--border)] bg-[var(--surface)] px-4 py-6 text-center">
       <EmptyStateArt />
       <p className="mt-2 text-lg font-bold text-[var(--text)]">{title}</p>
       <p className="mx-auto mt-1 max-w-sm text-sm text-[var(--dim)]">{body}</p>
@@ -148,7 +148,7 @@ export function EmptyState({
         <button
           type="button"
           onClick={onAction}
-          className="mt-4 inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-5 py-2.5 font-bold text-[var(--on-accent)] active:scale-95"
+          className="mt-4 inline-flex items-center gap-1 rounded-full bg-[var(--navy)] px-5 py-2.5 font-bold text-[var(--on-navy)] active:scale-95"
         >
           <Plus size={18} aria-hidden />
           {actionLabel}
@@ -213,7 +213,7 @@ export function Modal({
   const { t } = useT();
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="max-h-[92dvh] w-full max-w-xl overflow-y-auto modal-enter rounded-t-[28px] bg-[var(--surface)] p-5 pb-safe-offset-5 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] sm:rounded-[28px] sm:p-6">
+      <div className="max-h-[92dvh] w-full max-w-xl overflow-y-auto modal-enter rounded-t-[24px] bg-[var(--surface)] p-5 pb-safe-offset-5 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] sm:rounded-[24px] sm:p-6">
         <div className="mb-4 flex items-center justify-between gap-2">
           <h2 className="text-lg font-bold text-[var(--text)]">{title}</h2>
           <button

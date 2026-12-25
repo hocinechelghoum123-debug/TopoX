@@ -38,10 +38,10 @@ const EVENT_LABELS: Record<string, string> = {
 export function StatusBadge({ status }: { status: Project["status"] }) {
   const { t } = useT();
   const cls = status === "active"
-    ? "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300"
+    ? "bg-[var(--success-bg)] text-[var(--success)]"
     : status === "done"
-      ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-200"
-      : "bg-yellow-200 text-yellow-900 dark:bg-yellow-900/40 dark:text-yellow-200";
+      ? "bg-[var(--success-bg)] text-[var(--success)]"
+      : "bg-[var(--warning-bg)] text-[var(--warning)]";
   return <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${cls}`}>{t(STATUS_LABELS[status])}</span>;
 }
 
@@ -75,9 +75,9 @@ export function ProjectCard({ project, state, onOpen }: { project: Project; stat
         )}
         {dl && (
           <span className={dl.tone === "red"
-            ? "font-bold text-red-700 dark:text-red-300"
+            ? "font-bold text-[var(--danger)]"
             : dl.tone === "amber"
-              ? "font-bold text-amber-700 dark:text-amber-300" : ""}>
+              ? "font-bold text-[var(--warning)]" : ""}>
             {dl.text}
           </span>
         )}
