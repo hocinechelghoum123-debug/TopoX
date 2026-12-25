@@ -31,6 +31,7 @@ import { PreviewBar, SubscriptionScreen } from "./Subscription";
 import {
   OfflineBanner, cacheState, flushQueue, readCachedState, useOnline,
 } from "./shared/offline";
+import { PwaBanner, UpdateBanner } from "./shared/PwaBanner";
 
 const CalculatorList = lazy(() =>
   import("./calculators/index").then((m) => ({ default: m.CalculatorList })));
@@ -238,6 +239,8 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
     <div dir={dir} className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <main className={`mx-auto w-full max-w-3xl px-4 ${state.settings.subscription.previewMode ? "pb-safe-offset-64" : "pb-safe-offset-36"}`}>
         <OfflineBanner cachedAt={cachedAt} />
+        <UpdateBanner />
+        {route.kind === "home" && <PwaBanner />}
         {route.kind !== "notes" && (
           <ReminderBanner state={state} onOpen={() => go({ kind: "notes" })} />
         )}

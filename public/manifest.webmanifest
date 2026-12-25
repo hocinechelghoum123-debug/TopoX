@@ -1,1 +1,20 @@
-{"background_color":"#edf4ee","description":"منصة واحدة. كل حلول المساحة.","dir":"rtl","display":"standalone","icons":[{"purpose":"any","sizes":"any","src":"/favicon.svg","type":"image/svg+xml"}],"lang":"ar","name":"TOPOX · مسّاحي","short_name":"TOPOX","start_url":"/","theme_color":"#0b5d3b"}
+{
+  "name": "TOPOX · مسّاحي",
+  "short_name": "TOPOX",
+  "description": "منصة واحدة. كل حلول المساحة. تعمل دون اتصال في الميدان.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#edf4ee",
+  "theme_color": "#0b5d3b",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
