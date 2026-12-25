@@ -48,9 +48,12 @@ export interface DxfCanvasProps {
   ariaLabel: string;
   className?: string;
   onDrawn?: (stats: DrawStats) => void;
+  /** FastView-style black CAD canvas (vivid colours) vs white. */
+  dark?: boolean;
 }
 
 const BG = "#fdfefe";
+const BG_DARK = "#000000";
 
 /**
  * CAD plans are drawn for a black background: white, yellow, cyan and
@@ -58,6 +61,18 @@ const BG = "#fdfefe";
  * preview — a silent blank drawing. Darken anything too light while
  * preserving its hue (yellow stays yellow, just readable).
  */
+export function vividOnBlack(color: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(color);
+  if (!m) return color;
+  const v = Number.parseInt(m[1] ?? "0", 16);
+  const r = (v >> 16) & 0xff, g = (v >> 8) & 0xff, b = v & 0xff;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (lum >= 0.32) return color;
+  const f = 0.55 / Math.max(lum, 0.02);
+  const ch = (c: number) => Math.round(Math.min(255, c * f + 30)).toString(16).padStart(2, "0");
+  return `#${ch(r)}${ch(g)}${ch(b)}`;
+}
+
 export function visibleColor(color: string): string {
   const m = /^#([0-9a-f]{6})$/i.exec(color);
   if (!m) return color;
@@ -74,19 +89,19 @@ export function visibleColor(color: string): string {
 }
 
 function entityColor(
-  entity: DxfEntity, layerColor: Map<string, string>,
+  entity: DxfEntity, layerColor: Map<string, string>, dark = false,
 ): string {
-  return visibleColor(
+  const raw = 
     entity.trueColor
     || (entity.color !== null && entity.color !== 256 && ACI_COLORS[entity.color])
     || layerColor.get(entity.layer)
-    || "#334155",
-  );
+    || (dark ? "#e2e8f0" : "#334155");
+  return dark ? vividOnBlack(raw) : visibleColor(raw);
 }
 
 export function DxfCanvas({
   entities, bboxes, view, aspect, hidden, layerColor, layerLinetype,
-  prefs, strokeBoost = 1, ariaLabel, className, onDrawn,
+  prefs, strokeBoost = 1, ariaLabel, className, onDrawn, dark = false,
 }: DxfCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onDrawnRef = useRef(onDrawn);
@@ -110,7 +125,7 @@ export function DxfCanvas({
       }
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      ctx.fillStyle = BG;
+      ctx.fillStyle = dark ? BG_DARK : BG;
       ctx.fillRect(0, 0, pxW, pxH);
 
       const viewH = view.w / aspect;
@@ -140,7 +155,7 @@ export function DxfCanvas({
           culled += 1;
           continue;
         }
-        const color = entityColor(entity, layerColor);
+        const color = entityColor(entity, layerColor, dark);
         const linetype = entity.linetype && entity.linetype.toUpperCase() !== "BYLAYER"
           ? entity.linetype
           : layerLinetype.get(entity.layer) ?? null;
@@ -268,7 +283,8 @@ export function DxfCanvas({
           const r = data[i] ?? 253;
           const g = data[i + 1] ?? 254;
           const b = data[i + 2] ?? 254;
-          if (Math.abs(r - 253) > 12 || Math.abs(g - 254) > 12 || Math.abs(b - 254) > 12) {
+          const bg = dark ? 0 : 253;
+          if (Math.abs(r - bg) > 12 || Math.abs(g - (dark ? 0 : 254)) > 12 || Math.abs(b - (dark ? 0 : 254)) > 12) {
             paintedPixels += 1;
           }
         }
@@ -283,7 +299,7 @@ export function DxfCanvas({
       : null;
     if (observer) observer.observe(canvas);
     return () => observer?.disconnect();
-  }, [entities, bboxes, view, aspect, hidden, layerColor, layerLinetype, prefs, strokeBoost]);
+  }, [entities, bboxes, view, aspect, hidden, layerColor, layerLinetype, prefs, strokeBoost, dark]);
 
   return (
     <canvas
@@ -291,7 +307,7 @@ export function DxfCanvas({
       role="img"
       aria-label={ariaLabel}
       className={className}
-      style={{ background: BG }}
+      style={{ background: dark ? BG_DARK : BG }}
     />
   );
 }
