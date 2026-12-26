@@ -43,7 +43,7 @@ function topoxPwa(): Plugin {
         .map((name) => `/${name}`)
         .sort();
       const precache = [...new Set([
-        "/", "/index.html", "/landing", "/manifest.webmanifest", "/favicon.svg", "/boot-watchdog.js",
+        "/", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/boot-watchdog.js",
         "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png",
         "/apple-touch-icon.png",
         "/engine/dist/libredwg-web.js", "/engine/wasm/libredwg-web.js",
@@ -77,39 +77,135 @@ function topoxPwa(): Plugin {
         hash.update("\0");
       }
       const template = `// TOPOX service worker (generated, version __TOPOX_SW_VERSION__).
+// Offline-first contract: after one complete online load the shell,
+// every lazy chunk, icons, manifest and the embedded DWG engine are
+// precached and open with no coverage. A partial precache is recorded
+// (never silent), a shell missing its critical files refuses to
+// install so the previous working version stays in control, and the
+// previous shell cache is kept for tabs still running it.
 const VERSION = "__TOPOX_SW_VERSION__";
 const SHELL = "topox-shell-" + VERSION;
 const RUNTIME = "topox-runtime-v1";
 const ENGINES = "topox-engines-v1";
 const PRECACHE = ${JSON.stringify(precache)};
 const ENGINE_HOSTS = ["cdn.jsdelivr.net", "unpkg.com", "fonts.googleapis.com", "fonts.gstatic.com"];
+const STATUS_URL = "/__topox_offline_status__";
+const NAV_TIMEOUT_MS = 3500;
+const RUNTIME_MAX = 100;
+const ENGINES_MAX = 80;
+
+function isCritical(url) {
+  return url === "/" || url === "/index.html" ||
+    (url.startsWith("/assets/index-") && url.endsWith(".js"));
+}
+
+async function trimCache(cacheName, max) {
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    for (const req of keys.slice(0, Math.max(0, keys.length - max))) {
+      await cache.delete(req);
+    }
+  } catch (e) { /* trimming is best effort */ }
+}
+
+async function precacheAll() {
+  const cache = await caches.open(SHELL);
+  const missing = [];
+  await Promise.all(PRECACHE.map(async (entryUrl) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        // cache:"reload" bypasses the HTTP cache: an update must
+        // never precache yesterday's unhashed engine/manifest bytes.
+        const res = await fetch(entryUrl, { cache: "reload" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        await cache.put(entryUrl, res);
+        return;
+      } catch (e) {
+        if (attempt === 1) missing.push(entryUrl);
+      }
+    }
+  }));
+  missing.sort();
+  try {
+    await cache.put(STATUS_URL, new Response(JSON.stringify({
+      version: VERSION, total: PRECACHE.length, missing,
+      checkedAt: new Date().toISOString(),
+    }), { headers: { "Content-Type": "application/json" } }));
+  } catch (e) { /* status is diagnostic; the files are what matter */ }
+  return missing;
+}
+
+async function offlineStatus() {
+  const cache = await caches.open(SHELL);
+  let stored = null;
+  try {
+    const hit = await cache.match(STATUS_URL);
+    if (hit) stored = await hit.json();
+  } catch (e) { /* recompute below */ }
+  // Recompute from reality: a file evicted by the browser since
+  // install must show up as missing, not as a stale "complete".
+  const missing = [];
+  for (const url of PRECACHE) {
+    if (!(await cache.match(url, { ignoreSearch: true }))) missing.push(url);
+  }
+  return {
+    type: "OFFLINE_STATUS", version: VERSION, shell: SHELL,
+    total: PRECACHE.length, missing,
+    complete: missing.length === 0,
+    checkedAt: stored && stored.checkedAt ? stored.checkedAt : null,
+  };
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
-    const cache = await caches.open(SHELL);
-    // Cache entries individually: one missing file must not sink the
-    // whole offline shell.
-    await Promise.all(PRECACHE.map(async (url) => {
-      try { await cache.add(url); } catch (e) { /* best effort */ }
-    }));
+    const missing = await precacheAll();
+    const critical = missing.filter(isCritical);
+    if (critical.length > 0) {
+      // Refuse to replace a working shell with one that cannot boot
+      // offline. The old worker keeps control; the next update
+      // check retries the whole precache.
+      throw new Error("TOPOX precache incomplete: " + critical.join(", "));
+    }
   })());
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const names = await caches.keys();
+    const shells = names.filter((n) => n.startsWith("topox-shell-"));
+    // Keep the previous shell too: a tab still running it lazy-loads
+    // its hashed chunks from there, and deleting them mid-session
+    // breaks that tab offline. Older shells are dropped.
+    const previous = shells.filter((n) => n !== SHELL).slice(-1);
+    const keep = new Set([SHELL, ...previous, RUNTIME, ENGINES]);
     await Promise.all(names
-      .filter((n) => n.startsWith("topox-shell-") && n !== SHELL)
+      .filter((n) => n.startsWith("topox-") && !keep.has(n))
       .map((n) => caches.delete(n)));
+    await trimCache(RUNTIME, RUNTIME_MAX);
+    await trimCache(ENGINES, ENGINES_MAX);
     await self.clients.claim();
   })());
 });
 
 self.addEventListener("message", (event) => {
   const data = event.data || {};
+  const port = event.ports && event.ports[0];
   if (data.type === "SKIP_WAITING") self.skipWaiting();
+  if (data.type === "GET_OFFLINE_STATUS") {
+    event.waitUntil((async () => {
+      const status = await offlineStatus();
+      if (port) port.postMessage(status);
+    })());
+  }
+  if (data.type === "REPAIR_PRECACHE") {
+    event.waitUntil((async () => {
+      await precacheAll();
+      const status = await offlineStatus();
+      if (port) port.postMessage(status);
+    })());
+  }
   if (data.type === "CACHE_URLS" && Array.isArray(data.urls)) {
-    const port = event.ports && event.ports[0];
     event.waitUntil((async () => {
       const cache = await caches.open(ENGINES);
       const results = [];
@@ -128,7 +224,7 @@ self.addEventListener("message", (event) => {
           ? parsed.href
           : null;
       };
-      for (const url of data.urls.slice(0, 32)) {
+      for (const url of data.urls.slice(0, 64)) {
         try {
           const target = allowed(url);
           if (!target) throw new Error("URL not allowed");
@@ -143,40 +239,64 @@ self.addEventListener("message", (event) => {
           results.push({ url, ok: false, error: String(e && e.message || e) });
         }
       }
+      await trimCache(ENGINES, ENGINES_MAX);
       if (port) port.postMessage({ type: "CACHE_URLS_RESULT", results });
     })());
   }
 });
 
-async function cacheFirst(request, cacheName) {
+async function cacheFirst(request, cacheName, revalidate) {
   const cache = await caches.open(cacheName);
   const hit = await cache.match(request, { ignoreSearch: false });
   if (hit) {
-    // Stale-while-revalidate in the background when online.
-    fetch(request).then((res) => {
-      if (res && (res.ok || res.type === "opaque")) cache.put(request, res.clone());
-    }).catch(() => {});
+    if (revalidate) {
+      // Stale-while-revalidate in the background when online. Only
+      // for unpinned URLs (font CSS): hashed chunks and pinned CDN
+      // engine files never change under their URL, so revalidating
+      // them on every hit would burn field data for nothing.
+      fetch(request).then((res) => {
+        if (res && (res.ok || res.type === "opaque")) cache.put(request, res.clone());
+      }).catch(() => {});
+    }
     return hit;
   }
   const res = await fetch(request);
   if (res && (res.ok || res.type === "opaque")) {
-    cache.put(request, res.clone()).catch(() => {});
+    cache.put(request, res.clone())
+      .then(() => trimCache(cacheName, cacheName === ENGINES ? ENGINES_MAX : RUNTIME_MAX))
+      .catch(() => {});
   }
   return res;
+}
+
+async function cachedShell() {
+  const cache = await caches.open(SHELL);
+  return (await cache.match("/index.html")) ||
+    (await cache.match("/")) ||
+    (await caches.match("/index.html")) ||
+    null;
 }
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
+  // Media range requests must reach the network/cache untouched:
+  // answering them from a full cached response corrupts playback.
+  if (request.headers.get("range")) return;
   const url = new URL(request.url);
   if (url.protocol !== "http:" && url.protocol !== "https:") return;
+  // Update probes are network-only, always: a cached answer would
+  // hide a newer build and strand the device on an outdated shell.
+  if (url.origin === self.location.origin &&
+      (url.pathname === "/sw.js" || url.pathname === "/version.json")) return;
 
   // Page navigations: fresh HTML when online (no stale lock-in),
-  // cached shell when there is no coverage.
+  // cached shell when there is no coverage -- and after a short
+  // timeout on weak coverage, instead of hanging on a spinner
+  // while the field device waits for a network that is not there.
   if (request.mode === "navigate") {
     event.respondWith((async () => {
-      try {
-        const res = await fetch(request);
+      const network = fetch(request).then(async (res) => {
         // Only a successful shell may replace the cached one: an
         // error page (404/500 during a deploy) must not poison the
         // offline fallback.
@@ -185,31 +305,49 @@ self.addEventListener("fetch", (event) => {
           cache.put("/index.html", res.clone()).catch(() => {});
         }
         return res;
+      });
+      let timer = null;
+      const slow = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), NAV_TIMEOUT_MS);
+      });
+      const fast = await Promise.race([network.catch(() => null), slow]);
+      clearTimeout(timer);
+      if (fast) return fast;
+      const cached = await cachedShell();
+      if (cached) return cached;
+      try {
+        return await network;
       } catch (e) {
-        const cache = await caches.open(SHELL);
-        return (await cache.match("/index.html")) ||
-          (await cache.match("/")) ||
-          new Response("TOPOX offline", { status: 503, headers: { "Content-Type": "text/plain" } });
+        return new Response(
+          "<!doctype html><html lang=ar dir=rtl><meta charset=utf-8>" +
+          "<title>TOPOX</title><body style='font-family:system-ui;padding:24px;text-align:center'>" +
+          "<h1>TOPOX غير متصل</h1><p>افتح التطبيق مرة واحدة وأنت متصل حتى تُحفظ ملفاته على جهازك، ثم سيعمل دون إنترنت.</p>" +
+          "<p dir=ltr>Open TOPOX once while online so it can save itself on this device; then it works offline.</p>" +
+          "<button onclick='location.reload()' style='min-height:48px;padding:0 24px'>إعادة المحاولة / Retry</button>",
+          { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
     })());
     return;
   }
 
-  // CDN engines + fonts: cache-first so DWG/PDF/OCR work offline
-  // after their first online use.
+  // CDN engines + fonts: cache-first so PDF/OCR/fonts work offline
+  // after their first online use or the prepare-offline download.
   if (ENGINE_HOSTS.includes(url.hostname)) {
-    event.respondWith(cacheFirst(request, ENGINES));
+    event.respondWith(cacheFirst(request, ENGINES, url.hostname === "fonts.googleapis.com"));
     return;
   }
 
-  // Same-origin assets (hashed chunks, icons, manifest): cache-first
-  // with background revalidation.
+  // Same-origin: precached shell first (versioned, no revalidation),
+  // then any older cache (previous shell, engines, runtime), then
+  // network into the bounded runtime cache.
   if (url.origin === self.location.origin) {
     event.respondWith((async () => {
       const shell = await caches.open(SHELL);
-      const hit = await shell.match(request);
+      const hit = await shell.match(request, { ignoreSearch: true });
       if (hit) return hit;
-      return cacheFirst(request, RUNTIME);
+      const older = await caches.match(request, { ignoreSearch: true });
+      if (older) return older;
+      return cacheFirst(request, RUNTIME, false);
     })());
   }
 });
@@ -218,6 +356,16 @@ self.addEventListener("fetch", (event) => {
       const version = hash.digest("hex").slice(0, 16);
       const source = template.replaceAll("__TOPOX_SW_VERSION__", version);
       this.emitFile({ type: "asset", fileName: "sw.js", source });
+      // Outdated-cache probe: the page fetches this network-only
+      // (the worker bypasses it, Vercel serves it no-store) and
+      // compares it with the controlling worker's version. It is
+      // deliberately NOT precached -- a cached copy would always
+      // agree with the stale shell it is meant to detect.
+      this.emitFile({
+        type: "asset",
+        fileName: "version.json",
+        source: JSON.stringify({ app: "topox", version, precache: precache.length }),
+      });
       for (const [fileName, b64] of Object.entries(ICONS)) {
         this.emitFile({
           type: "asset",

@@ -63,6 +63,10 @@ export interface TaskRow {
 }
 export interface CalculationRow {
   id: number; type: string; title: string; projectId: number | null;
+  /** Offline-queue idempotency key: flushing the same queued report
+   *  twice (e.g. the tab died after saving, before dequeuing) must
+   *  not create a duplicate report. */
+  queueId?: string;
   schemaVersion: number;
   inputs: Record<string, unknown>; results: Record<string, unknown>;
   isExample: boolean; createdAt: string;
@@ -127,6 +131,12 @@ export interface SettingsRow {
 
 export interface Store {
   version: 1;
+  /** Monotonic write revision. Two tabs share one localStorage
+   *  document; the revision lets a save detect that another tab
+   *  wrote since this tab loaded, so the two states are merged
+   *  instead of the stale tab silently overwriting the newer one.
+   *  Optional so stores/backups written before it existed stay valid. */
+  rev?: number;
   projects: ProjectRow[];
   clients: ClientRow[];
   attachments: AttachmentRow[];
@@ -206,11 +216,125 @@ export function normalizeStore(parsed: unknown): Store | null {
   return store;
 }
 
+
+// ---------- multi-tab conflict resolution ----------
+//
+// One localStorage document, possibly several tabs (installed PWA +
+// browser tab is the common field case). Each tab holds an in-memory
+// copy; without this, whichever tab saved last silently erased the
+// other tab's work. saveStore() now compares revisions: if the
+// persisted document is newer than the base this tab loaded, the two
+// are merged three-way against that base instead of overwritten.
+//
+// Rules (data-loss-averse):
+// - a row added on either side survives;
+// - a row edited on both sides: the later updatedAt wins (ties and
+//   rows without timestamps: this tab's edit, the one being saved);
+// - a row deleted on one side and untouched on the other: deleted;
+// - a row deleted on one side and edited on the other: the edit
+//   survives (resurrecting is recoverable, losing work is not);
+// - settings follow the same untouched-vs-changed rule;
+// - id counters take the maximum, so merged rows never collide.
+
+export interface StoreBase {
+  rev: number;
+  settingsJson: string;
+  /** collection -> id -> content hash at load/last save */
+  rows: Map<string, Map<number, string>>;
+}
+
+function rowHash(row: unknown): string {
+  const text = JSON.stringify(row) ?? "";
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export function createStoreBase(store: Store): StoreBase {
+  const rows = new Map<string, Map<number, string>>();
+  for (const key of COLLECTIONS) {
+    const map = new Map<number, string>();
+    for (const row of store[key] as { id: number }[]) map.set(row.id, rowHash(row));
+    rows.set(key, map);
+  }
+  return { rev: store.rev ?? 0, settingsJson: JSON.stringify(store.settings), rows };
+}
+
+function rowTime(row: { updatedAt?: unknown; createdAt?: unknown }): string {
+  if (typeof row.updatedAt === "string") return row.updatedAt;
+  if (typeof row.createdAt === "string") return row.createdAt;
+  return "";
+}
+
+/** Three-way merge of this tab's store with a newer persisted one. */
+export function mergeStores(local: Store, persisted: Store, base: StoreBase): Store {
+  const merged = persisted;
+  for (const key of COLLECTIONS) {
+    const baseRows = base.rows.get(key) ?? new Map<number, string>();
+    const localById = new Map((local[key] as { id: number }[]).map((r) => [r.id, r]));
+    const persistedById = new Map((persisted[key] as { id: number }[]).map((r) => [r.id, r]));
+    const out: { id: number }[] = [];
+    for (const id of new Set([...localById.keys(), ...persistedById.keys()])) {
+      const l = localById.get(id);
+      const p = persistedById.get(id);
+      const baseHash = baseRows.get(id);
+      if (l && p) {
+        out.push(rowTime(p as { updatedAt?: unknown }) > rowTime(l as { updatedAt?: unknown }) ? p : l);
+      } else if (l) {
+        // Only here: added by this tab, or deleted by the other.
+        if (baseHash === undefined || rowHash(l) !== baseHash) out.push(l);
+      } else if (p) {
+        // Only there: added by the other tab, or deleted by this one.
+        if (baseHash === undefined || rowHash(p) !== baseHash) out.push(p);
+      }
+    }
+    out.sort((a, b) => a.id - b.id);
+    (merged as unknown as Record<string, unknown>)[key] = out;
+  }
+  // Settings: whichever side actually changed them wins; if both
+  // did, this tab's save is the later intent.
+  if (JSON.stringify(local.settings) !== base.settingsJson) {
+    merged.settings = local.settings;
+  }
+  merged.nextId = { ...persisted.nextId };
+  for (const [key, value] of Object.entries(local.nextId)) {
+    merged.nextId[key] = Math.max(merged.nextId[key] ?? 1, value);
+  }
+  resyncIds(merged);
+  merged.rev = Math.max(local.rev ?? 0, persisted.rev ?? 0);
+  return merged;
+}
+
+let base: StoreBase | null = null;
+let storageListenerInstalled = false;
+
+/** Another tab wrote the store: drop this tab's stale copy and let
+ *  the UI refetch, instead of editing (and later overwriting) old
+ *  data. Mutations save synchronously, so there is no unsaved local
+ *  state to lose here. */
+function installStorageListener(): void {
+  if (storageListenerInstalled || typeof window === "undefined"
+    || typeof window.addEventListener !== "function") return;
+  storageListenerInstalled = true;
+  window.addEventListener("storage", (event) => {
+    if (event.key !== STORE_KEY) return;
+    cache = null;
+    base = null;
+    if (typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new Event("topox:data-changed"));
+    }
+  });
+}
+
 /** Load the store, seeding the labelled training data on first run.
  *  An unrecognisable saved value is preserved under a recovery key
  *  before seeding, so a corrupt write never silently destroys the
  *  only copy of the user's data. */
 export function loadStore(seed: () => Store): Store {
+  installStorageListener();
   if (cache) return cache;
   let raw: string | null = null;
   try {
@@ -219,6 +343,7 @@ export function loadStore(seed: () => Store): Store {
       const normalized = normalizeStore(JSON.parse(raw) as unknown);
       if (normalized) {
         cache = normalized;
+        base = createStoreBase(cache);
         return cache;
       }
     }
@@ -234,14 +359,26 @@ export function loadStore(seed: () => Store): Store {
     } catch { /* storage unavailable/full: seeding still proceeds */ }
   }
   cache = seed();
+  base = createStoreBase(cache);
   saveStore();
   return cache;
 }
 
 export function saveStore(): void {
   if (!cache) return;
+  // Conflict check first: if another tab persisted a newer revision
+  // since this tab's base, merge instead of silently overwriting it.
+  try {
+    const raw = window.localStorage.getItem(STORE_KEY);
+    const persisted = raw ? normalizeStore(JSON.parse(raw) as unknown) : null;
+    if (persisted && base && (persisted.rev ?? 0) > base.rev) {
+      cache = mergeStores(cache, persisted, base);
+    }
+  } catch { /* unreadable persisted copy: the write below decides */ }
+  cache.rev = Math.max(cache.rev ?? 0, base?.rev ?? 0) + 1;
   try {
     window.localStorage.setItem(STORE_KEY, JSON.stringify(cache));
+    base = createStoreBase(cache);
   } catch {
     // Roll the in-memory cache back to the last persisted document.
     // Otherwise a mutation that reported failure would silently appear
@@ -249,7 +386,10 @@ export function saveStore(): void {
     try {
       const raw = window.localStorage.getItem(STORE_KEY);
       const persisted = raw ? normalizeStore(JSON.parse(raw) as unknown) : null;
-      if (persisted) cache = persisted;
+      if (persisted) {
+        cache = persisted;
+        base = createStoreBase(cache);
+      }
     } catch { /* keep the error below; storage is unavailable/full */ }
     throw new Error(
       "مساحة التخزين المحلية ممتلئة. صدّر نسخة احتياطية من الإعدادات ثم احذف بعض البيانات أو الملفات.",
@@ -258,7 +398,18 @@ export function saveStore(): void {
 }
 
 export function replaceStore(next: Store): void {
+  // Deliberate whole-store replacement (backup import): adopt the
+  // persisted revision as the base so saveStore treats this as the
+  // newest intent and does not merge the pre-import data back in.
+  let persistedRev = 0;
+  try {
+    const raw = window.localStorage.getItem(STORE_KEY);
+    const persisted = raw ? normalizeStore(JSON.parse(raw) as unknown) : null;
+    persistedRev = persisted?.rev ?? 0;
+  } catch { /* no readable persisted copy */ }
+  next.rev = persistedRev;
   cache = next;
+  base = createStoreBase(next);
   saveStore();
 }
 

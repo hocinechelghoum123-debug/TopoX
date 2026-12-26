@@ -7,8 +7,9 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, CloudDownload, Download, RefreshCw, Share, X } from "lucide-react";
 import { L, useTri } from "../field/tri";
 import {
-  applyUpdate, canInstall, engineStatus, isIos, isStandalone,
-  prepareEnginesOffline, promptInstall, type EngineStatus,
+  applyUpdate, canInstall, engineStatus, isIos, isStandalone, offlineStatus,
+  prepareEnginesOffline, promptInstall, repairOfflineCache,
+  type EngineStatus, type OfflineStatus,
 } from "../pwa";
 import { useOnline } from "./offline";
 
@@ -51,6 +52,8 @@ export function PwaBanner() {
   const [engines, setEngines] = useState<EngineStatus | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [prepareFailed, setPrepareFailed] = useState(false);
+  const [precache, setPrecache] = useState<OfflineStatus | null>(null);
+  const [repairing, setRepairing] = useState(false);
 
   useEffect(() => {
     const onInstall = () => setInstallable(true);
@@ -58,15 +61,20 @@ export function PwaBanner() {
     window.addEventListener("topox:install-available", onInstall);
     window.addEventListener("topox:installed", onInstalled);
     void engineStatus().then(setEngines);
+    void offlineStatus().then(setPrecache);
     return () => {
       window.removeEventListener("topox:install-available", onInstall);
       window.removeEventListener("topox:installed", onInstalled);
     };
   }, []);
 
-  const allReady = engines !== null && engines.dwg && engines.pdf && engines.ocr;
+  const allReady = engines?.dwg === true && engines.pdf && engines.ocr;
   const showInstall = !installed && (installable || isIos());
-  if (dismissed || (!showInstall && allReady)) return null;
+  // An incomplete precache is not dismissible marketing: it means
+  // part of the app will not open in the field. Keep the banner (with
+  // a repair action) until the shell is whole again.
+  const precacheIncomplete = precache?.complete === false;
+  if (!precacheIncomplete && (dismissed || (!showInstall && allReady))) return null;
 
   const dismiss = () => {
     setDismissed(true);
@@ -79,6 +87,12 @@ export function PwaBanner() {
     setEngines(status);
     setPreparing(false);
     if (!status || !(status.dwg && status.pdf && status.ocr)) setPrepareFailed(true);
+  };
+  const repair = async () => {
+    setRepairing(true);
+    setPrecache(await repairOfflineCache().catch(() => null));
+    setRepairing(false);
+    void engineStatus().then(setEngines);
   };
   const mark = (ready: boolean | undefined) => (ready ? "✓" : "…");
   const engineLine = engines
@@ -105,6 +119,15 @@ export function PwaBanner() {
             ))}
           </p>
           {engineLine && <p className="mt-1 text-sm font-semibold">{engineLine}</p>}
+          {precacheIncomplete && precache && (
+            <p className="mt-1 text-sm font-semibold text-[var(--danger,#b3261e)]">
+              {t3(L(
+                `تنزيل التطبيق للعمل دون اتصال غير مكتمل: ${precache.total - precache.missing.length}/${precache.total} ملفاً محفوظاً. أصلحه الآن وأنت متصل حتى لا يتعطل شيء في الميدان.`,
+                `Le téléchargement hors ligne est incomplet : ${precache.total - precache.missing.length}/${precache.total} fichiers. Réparez maintenant, en ligne, pour éviter un blocage sur le terrain.`,
+                `Offline download is incomplete: ${precache.total - precache.missing.length}/${precache.total} files saved. Repair it now while online so nothing fails in the field.`,
+              ))}
+            </p>
+          )}
           {prepareFailed && (
             <p className="mt-1 text-sm font-semibold text-[var(--danger,#b3261e)]">
               {t3(L(
@@ -123,6 +146,18 @@ export function PwaBanner() {
               >
                 <Download size={16} aria-hidden />
                 {t3(L("تثبيت التطبيق", "Installer l'app", "Install app"))}
+              </button>
+            )}
+            {precacheIncomplete && (
+              <button
+                type="button"
+                disabled={repairing || !online}
+                onClick={() => void repair()}
+                className="flex min-h-11 items-center gap-1.5 rounded-full bg-[#f5c400] px-4 font-bold text-[#1a2b12] active:scale-95 disabled:opacity-50"
+              >
+                {repairing
+                  ? t3(L("جارٍ الإصلاح…", "Réparation…", "Repairing…"))
+                  : t3(L("إصلاح التنزيل", "Réparer le téléchargement", "Repair download"))}
               </button>
             )}
             {!allReady && (

@@ -80,6 +80,10 @@ export function readCachedState(): { cachedAt: string; state: State } | null {
 }
 
 export interface QueuedCalculation {
+  /** Idempotency key, assigned at queue time and stored on the saved
+   *  report: if the tab dies after saving but before dequeuing, the
+   *  next flush recognises the report instead of duplicating it. */
+  id: string;
   type: string;
   title: string;
   inputs: Record<string, string | number>;
@@ -87,24 +91,73 @@ export interface QueuedCalculation {
   queuedAt: string;
 }
 
+function newQueueId(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `q-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+/** Validate/normalise a parsed queue. Malformed entries are dropped
+ *  (they can never be delivered); legacy entries without an id get a
+ *  deterministic one so re-flushes still dedupe. Pure for tests. */
+export function normalizeQueue(parsed: unknown): QueuedCalculation[] {
+  if (!Array.isArray(parsed)) return [];
+  const out: QueuedCalculation[] = [];
+  const seen = new Set<string>();
+  for (const item of parsed) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const q = item as Partial<QueuedCalculation>;
+    if (typeof q.type !== "string" || typeof q.title !== "string") continue;
+    if (!q.inputs || typeof q.inputs !== "object" || Array.isArray(q.inputs)) continue;
+    if (!q.results || typeof q.results !== "object" || Array.isArray(q.results)) continue;
+    const queuedAt = typeof q.queuedAt === "string" ? q.queuedAt : new Date(0).toISOString();
+    const id = typeof q.id === "string" && q.id
+      ? q.id
+      : `legacy-${queuedAt}-${q.type}-${q.title}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id, type: q.type, title: q.title,
+      inputs: q.inputs, results: q.results, queuedAt,
+    });
+  }
+  return out;
+}
+
+/** Queue without one delivered item. Pure for tests. */
+export function removeQueued(
+  queue: QueuedCalculation[], id: string,
+): QueuedCalculation[] {
+  return queue.filter((q) => q.id !== id);
+}
+
 export function readQueue(): QueuedCalculation[] {
   try {
     const raw = window.localStorage.getItem(QUEUE_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? (parsed as QueuedCalculation[]) : [];
+    return normalizeQueue(raw ? JSON.parse(raw) : []);
   } catch {
     return [];
   }
 }
 
-export function queueCalculation(item: Omit<QueuedCalculation, "queuedAt">): number {
-  const queue = [...readQueue(), { ...item, queuedAt: new Date().toISOString() }];
-  try {
-    window.localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-  } catch {
-    // best-effort
-  }
+function writeQueue(queue: QueuedCalculation[]): void {
+  window.localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
   window.dispatchEvent(new Event("massahi:queue-changed"));
+}
+
+export function queueCalculation(
+  item: Omit<QueuedCalculation, "queuedAt" | "id">,
+): number {
+  const queue = [
+    ...readQueue(),
+    { ...item, id: newQueueId(), queuedAt: new Date().toISOString() },
+  ];
+  // Honest failure: if the queue cannot be persisted (storage full),
+  // the caller must hear about it instead of showing "saved" for a
+  // report that exists nowhere.
+  writeQueue(queue);
   return queue.length;
 }
 
@@ -122,30 +175,39 @@ export function usePendingCount(): number {
   return count;
 }
 
-/** Send queued calculation reports; returns how many were delivered. */
-export async function flushQueue(): Promise<number> {
-  const queue = readQueue();
-  if (queue.length === 0) return 0;
-  const remaining: QueuedCalculation[] = [];
-  let sent = 0;
-  for (const item of queue) {
-    try {
-      await api.saveCalculation({
-        type: item.type, title: item.title,
-        inputs: item.inputs, results: item.results,
-      });
+let flushing: Promise<number> | null = null;
+
+/** Send queued calculation reports; returns how many were delivered.
+ *  Each delivered item is dequeued immediately (re-reading the queue
+ *  so items another tab added meanwhile survive), and delivery is
+ *  idempotent via the queue id -- an interrupted flush therefore
+ *  neither loses nor duplicates reports. Concurrent flushes share
+ *  one run. */
+export function flushQueue(): Promise<number> {
+  if (flushing) return flushing;
+  flushing = (async () => {
+    let sent = 0;
+    for (const item of readQueue()) {
+      try {
+        await api.saveCalculation({
+          type: item.type, title: item.title,
+          inputs: item.inputs, results: item.results,
+          queueId: item.id,
+        });
+      } catch {
+        continue; // stays queued for the next reconnect
+      }
       sent += 1;
-    } catch {
-      remaining.push(item);
+      try {
+        writeQueue(removeQueued(readQueue(), item.id));
+      } catch {
+        // Dequeue failed (storage full): the idempotency key makes
+        // the next flush a no-op for this item, so nothing duplicates.
+      }
     }
-  }
-  try {
-    window.localStorage.setItem(QUEUE_KEY, JSON.stringify(remaining));
-  } catch {
-    // best-effort
-  }
-  window.dispatchEvent(new Event("massahi:queue-changed"));
-  return sent;
+    return sent;
+  })().finally(() => { flushing = null; });
+  return flushing;
 }
 
 export function OnlineBadge() {

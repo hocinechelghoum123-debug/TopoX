@@ -52,7 +52,6 @@ describe("SW shell version is a content hash", () => {
       "/engine/libredwg-wasm-gzip.js",
       "/boot-watchdog.js",
       "/manifest.webmanifest",
-      "/landing",
     ]) {
       expect(vite).toContain(`"${url}"`);
     }
@@ -77,7 +76,7 @@ describe("CACHE_URLS allowlist", () => {
       'parsed.protocol === "https:" && ENGINE_HOSTS.includes(parsed.hostname)',
     );
     expect(vite).toContain('throw new Error("URL not allowed")');
-    expect(vite).toContain("data.urls.slice(0, 32)");
+    expect(vite).toContain("data.urls.slice(0, 64)");
     // The validated URL, not the raw message value, is fetched/cached.
     expect(vite).toContain("await cache.put(target, res)");
     expect(vite).not.toContain("await cache.put(url, res)");

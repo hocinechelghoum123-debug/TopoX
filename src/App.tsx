@@ -144,6 +144,14 @@ export function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [online]);
+  // Another tab (or the installed PWA beside the browser) wrote the
+  // on-device store: refetch so this tab edits current data. The
+  // store layer merges on save as a second line of defence.
+  useEffect(() => {
+    const onDataChanged = () => void stateQuery.refetch();
+    window.addEventListener("topox:data-changed", onDataChanged);
+    return () => window.removeEventListener("topox:data-changed", onDataChanged);
+  }, [stateQuery.refetch]);
 
   const saveLang = useMutation({
     mutationFn: (next: Lang) => {

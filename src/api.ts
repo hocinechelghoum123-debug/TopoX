@@ -476,12 +476,19 @@ export const api = {
     inputs: Record<string, string | number>;
     results: Record<string, string | number>;
     projectId?: number | null;
+    /** Offline-queue idempotency key (see shared/offline.tsx). */
+    queueId?: string;
   }) {
     const db = store();
     const title = required(args.title, "عنوان التقرير مطلوب");
+    if (args.queueId) {
+      const existing = db.calculations.find((c) => c.queueId === args.queueId);
+      if (existing) return { id: existing.id, duplicate: true };
+    }
     const id = nextId(db, "calculations");
     db.calculations.push({
       id, type: args.type, title,
+      ...(args.queueId ? { queueId: args.queueId } : {}),
       inputs: { ...args.inputs }, results: { ...args.results },
       projectId: args.projectId ?? null, schemaVersion: 1,
       isExample: false, createdAt: nowIso(),
