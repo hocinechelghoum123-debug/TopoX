@@ -5,6 +5,7 @@
 import {
   parsePlanAnnotations, type PlanAnnotations,
 } from "../field/fieldTools";
+import { parseEntityMoves, type EntityMoveMap } from "./entityEdit";
 
 /** Race an await against a deadline so nothing can hang silently. */
 export function withDeadline<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -53,6 +54,22 @@ export function saveMarkup(fileName: string, shapes: MarkupShape[]) {
     const all = JSON.parse(window.localStorage.getItem(MARKUP_KEY) ?? "{}") as Record<string, unknown>;
     if (shapes.length) all[fileName] = shapes; else delete all[fileName];
     window.localStorage.setItem(MARKUP_KEY, JSON.stringify(all));
+  } catch { /* storage unavailable */ }
+}
+
+// ----- Source-entity moves (overlay per file, original untouched) -----
+export const ENTITY_MOVES_KEY = "topox-cad-entity-moves-v1";
+export function loadEntityMoves(fileName: string): EntityMoveMap {
+  try {
+    const all = JSON.parse(window.localStorage.getItem(ENTITY_MOVES_KEY) ?? "{}") as Record<string, unknown>;
+    return parseEntityMoves(all[fileName]);
+  } catch { return {}; }
+}
+export function saveEntityMoves(fileName: string, moves: EntityMoveMap) {
+  try {
+    const all = JSON.parse(window.localStorage.getItem(ENTITY_MOVES_KEY) ?? "{}") as Record<string, unknown>;
+    if (Object.keys(moves).length) all[fileName] = moves; else delete all[fileName];
+    window.localStorage.setItem(ENTITY_MOVES_KEY, JSON.stringify(all));
   } catch { /* storage unavailable */ }
 }
 

@@ -50,6 +50,9 @@ export interface DxfCanvasProps {
   onDrawn?: (stats: DrawStats) => void;
   /** FastView-style black CAD canvas (vivid colours) vs white. */
   dark?: boolean;
+  /** Entity index skipped here because the selection overlay is
+   * drawing it translated while the user drags it. */
+  excludeIndex?: number | null;
 }
 
 const BG = "#fdfefe";
@@ -102,6 +105,7 @@ function entityColor(
 export function DxfCanvas({
   entities, bboxes, view, aspect, hidden, layerColor, layerLinetype,
   prefs, strokeBoost = 1, ariaLabel, className, onDrawn, dark = false,
+  excludeIndex = null,
 }: DxfCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onDrawnRef = useRef(onDrawn);
@@ -149,7 +153,7 @@ export function DxfCanvas({
       for (let i = 0; i < entities.length; i++) {
         const entity = entities[i];
         const box = bboxes[i];
-        if (!entity || !box || hidden.has(entity.layer)
+        if (!entity || !box || i === excludeIndex || hidden.has(entity.layer)
           || box.maxE < rect.minE || box.minE > rect.maxE
           || box.maxN < rect.minN || box.minN > rect.maxN) {
           culled += 1;
@@ -299,7 +303,7 @@ export function DxfCanvas({
       : null;
     if (observer) observer.observe(canvas);
     return () => observer?.disconnect();
-  }, [entities, bboxes, view, aspect, hidden, layerColor, layerLinetype, prefs, strokeBoost, dark]);
+  }, [entities, bboxes, view, aspect, hidden, layerColor, layerLinetype, prefs, strokeBoost, dark, excludeIndex]);
 
   return (
     <canvas

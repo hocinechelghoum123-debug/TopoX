@@ -5,7 +5,7 @@
 // extract points, import them into a project, export CSV, and write a
 // DXF back from a project's points.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
 AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
@@ -56,11 +56,16 @@ import {
 import { L, useTri } from "../field/tri";
 import { PromptDialog, type PromptRequest } from "./PromptDialog";
 import {
-  loadAnnotations, loadFavorites, loadMarkup, loadRecent, recentBlobKey,
-  saveAnnotations, saveFavorites, saveMarkup, saveRecent, withDeadline,
+  loadAnnotations, loadEntityMoves, loadFavorites, loadMarkup, loadRecent,
+  recentBlobKey, saveAnnotations, saveEntityMoves, saveFavorites,
+  saveMarkup, saveRecent, withDeadline,
   type CadPanel, type DrawKind, type MarkupShape, type MeasureMode,
   type MeasurePoint, type NotePin, type RecentFile,
 } from "./readerStore";
+import {
+  applyEntityMoves, entityFingerprint, entityMoveKey, generateEntitiesDxf,
+  hitTestEntity, translateEntity, type EntityMoveMap,
+} from "./entityEdit";
 
 
 const PALETTE = ["#0B5D3B", "#F5C400", "#16a34a", "#2563eb", "#dc2626", "#0891b2", "#c026d3", "#65a30d"];
@@ -193,9 +198,27 @@ export function DxfScreen({
   const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [stageFullscreen, setStageFullscreen] = useState(false);
-  const [undoStack, setUndoStack] = useState<MarkupShape[][]>([]);
-  const [redoStack, setRedoStack] = useState<MarkupShape[][]>([]);
+  // One history for markup shapes AND source-entity moves, so the
+  // top-bar undo/redo covers both kinds of edit.
+  type EditSnapshot = { shapes: MarkupShape[]; moves: EntityMoveMap };
+  const [undoStack, setUndoStack] = useState<EditSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<EditSnapshot[]>([]);
   const dragShapeRef = useRef<{ id: string; startE: number; startN: number; orig: { e: number; n: number }[]; before: MarkupShape[] } | null>(null);
+  // Source-entity moving: overlay translations per file (original
+  // bytes never modified), selected entity, explicit move tool.
+  const [entityMoves, setEntityMoves] = useState<EntityMoveMap>({});
+  const [selectedEntityIndex, setSelectedEntityIndex] = useState<number | null>(null);
+  const [selectionKind, setSelectionKind] = useState<"shape" | "entity" | null>(null);
+  const [moveEntityMode, setMoveEntityMode] = useState(false);
+  const [entityDrag, setEntityDrag] = useState<{ index: number; de: number; dn: number } | null>(null);
+  const dragEntityRef = useRef<{
+    index: number; startE: number; startN: number;
+    origDe: number; origDn: number; de: number; dn: number;
+    before: EditSnapshot;
+  } | null>(null);
+  // Tap-to-select candidate outside edit mode: pan still wins the
+  // drag, a near-stationary tap selects the entity under the finger.
+  const tapEntityRef = useRef<{ index: number; x: number; y: number } | null>(null);
   const [aspect, setAspect] = useState(ASPECT);
   const aspectRef = useRef(ASPECT);
   const [measurePts, setMeasurePts] = useState<MeasurePoint[]>([]);
@@ -413,6 +436,10 @@ export function DxfScreen({
     if (fileName) saveMarkup(fileName, shapes);
   }, [shapes, fileName]);
 
+  useEffect(() => {
+    if (fileName) saveEntityMoves(fileName, entityMoves);
+  }, [entityMoves, fileName]);
+
   const points = useMemo(
     () => (drawing ? extractPoints(drawing, includeVertices) : []),
     [drawing, includeVertices],
@@ -420,13 +447,19 @@ export function DxfScreen({
   // Entities of the space being viewed: Model, or one Layout
   // (paper-space entities, filtered by their group-410 layout name
   // when the file carries it).
-  const shownEntities = useMemo<DxfEntity[]>(() => {
+  const rawShownEntities = useMemo<DxfEntity[]>(() => {
     if (!drawing) return [];
     if (space === "model" || drawing.paperSpaceOnly) return drawing.entities;
     return (drawing.paperEntities ?? []).filter(
       (e) => !e.layout || e.layout === space,
     );
   }, [drawing, space]);
+  // What the user sees/measure/snaps to: source entities with the
+  // saved move overlay applied (original file bytes untouched).
+  const shownEntities = useMemo<DxfEntity[]>(
+    () => applyEntityMoves(rawShownEntities, entityMoves, space),
+    [rawShownEntities, entityMoves, space],
+  );
   // Blank-preview diagnostic inputs: what would actually be drawn.
   const visibleCount = useMemo(
     () => shownEntities.filter((e) => !hidden.has(e.layer)).length,
@@ -602,6 +635,14 @@ export function DxfScreen({
     setDraftPts([]);
     setShapes(loadMarkup(name));
     setSelectedShapeId(null);
+    setEntityMoves(loadEntityMoves(name));
+    setSelectedEntityIndex(null);
+    setSelectionKind(null);
+    setMoveEntityMode(false);
+    setEntityDrag(null);
+    dragEntityRef.current = null;
+    setUndoStack([]);
+    setRedoStack([]);
     setView(fitView(parsed, aspectRef.current));
     // Recent-files list (fast reopen): every file that actually
     // opened, newest first, with its original bytes kept in
@@ -1498,6 +1539,10 @@ export function DxfScreen({
   const switchSpace = (next: string) => {
     if (!drawing) return;
     setSpace(next);
+    setSelectedEntityIndex(null);
+    setEntityDrag(null);
+    dragEntityRef.current = null;
+    if (selectionKind === "entity") setSelectionKind(null);
     setMeasurePts([]);
     setHighlightText(null);
     if (next === "model") setView(fitView(drawing, aspectRef.current));
@@ -1516,23 +1561,30 @@ export function DxfScreen({
 
   // ----- Mini-CAD stage: markup drawing + editing over the plan -----
   const commitShapes = (next: MarkupShape[]) => {
-    setUndoStack((prev) => [...prev.slice(-49), shapes]);
+    setUndoStack((prev) => [...prev.slice(-49), { shapes, moves: entityMoves }]);
     setRedoStack([]);
     setShapes(next);
+  };
+  const commitEntityMoves = (next: EntityMoveMap) => {
+    setUndoStack((prev) => [...prev.slice(-49), { shapes, moves: entityMoves }]);
+    setRedoStack([]);
+    setEntityMoves(next);
   };
   const undoShapes = () => {
     const prev = undoStack[undoStack.length - 1];
     if (!prev) return;
     setUndoStack(undoStack.slice(0, -1));
-    setRedoStack((r) => [...r, shapes]);
-    setShapes(prev);
+    setRedoStack((r) => [...r, { shapes, moves: entityMoves }]);
+    setShapes(prev.shapes);
+    setEntityMoves(prev.moves);
   };
   const redoShapes = () => {
     const next = redoStack[redoStack.length - 1];
     if (!next) return;
     setRedoStack(redoStack.slice(0, -1));
-    setUndoStack((u) => [...u, shapes]);
-    setShapes(next);
+    setUndoStack((u) => [...u, { shapes, moves: entityMoves }]);
+    setShapes(next.shapes);
+    setEntityMoves(next.moves);
   };
   const finishShape = (kind: DrawKind, pts: { e: number; n: number }[]) => {
     if (kind === "text") {
@@ -1583,6 +1635,7 @@ export function DxfScreen({
     };
     commitShapes([...shapes, shape]);
     setSelectedShapeId(shape.id);
+    setSelectionKind("shape");
     setDraftPts([]);
   };
   const addDrawPoint = (pt: { e: number; n: number }) => {
@@ -1619,7 +1672,59 @@ export function DxfScreen({
     commitShapes(shapes.map((sh) => sh.id === selectedShape.id
       ? { ...sh, points: sh.points.map((pt) => fn(pt, c)) } : sh));
   };
+  // ----- Source-entity selection / moving -----
+  const selectedEntity = selectedEntityIndex !== null
+    ? shownEntities[selectedEntityIndex] ?? null : null;
+  const selectedEntityMove = selectedEntityIndex !== null
+    ? entityMoves[entityMoveKey(space, selectedEntityIndex)] : undefined;
+  const entityKindLabel = (entity: DxfEntity): string => t3(
+    entity.kind === "text" ? L("نص", "Texte", "Text")
+      : entity.kind === "circle" ? L("دائرة", "Cercle", "Circle")
+        : entity.kind === "arc" ? L("قوس", "Arc", "Arc")
+          : entity.kind === "point" ? L("نقطة", "Point", "Point")
+            : entity.kind === "image" ? L("صورة", "Image", "Image")
+              : L("خط/متعدد", "Ligne/polyligne", "Line/polyline"),
+  );
+  const setEntityMove = (index: number, de: number, dn: number) => {
+    const raw = rawShownEntities[index];
+    if (!raw) return;
+    const key = entityMoveKey(space, index);
+    const next = { ...entityMoves };
+    if (de === 0 && dn === 0) delete next[key];
+    else next[key] = { de, dn, fp: entityFingerprint(raw) };
+    commitEntityMoves(next);
+  };
+  const moveSelectedEntityBy = (de: number, dn: number) => {
+    if (selectedEntityIndex === null) return;
+    const cur = entityMoves[entityMoveKey(space, selectedEntityIndex)];
+    setEntityMove(selectedEntityIndex, (cur?.de ?? 0) + de, (cur?.dn ?? 0) + dn);
+  };
+  const resetSelectedEntityMove = () => {
+    if (selectedEntityIndex === null || !selectedEntityMove) return;
+    setEntityMove(selectedEntityIndex, 0, 0);
+    setToolMsg(t3(L("أُعيد العنصر إلى موضعه الأصلي", "Entité remise à sa place d'origine", "Entity returned to its original position")));
+  };
+  const exportEditedDxf = () => {
+    if (!drawing) return;
+    const base = fileName.replace(/\.(dxf|dwg)$/i, "") || "topox";
+    downloadText(
+      `${base}-edited.dxf`,
+      generateEntitiesDxf(shownEntities, drawing.units),
+      "application/dxf;charset=utf-8",
+    );
+    setToolMsg(drawing.hugeMode || drawing.truncated > 0
+      ? t3(L("صُدّر DXF المعدّل بالعناصر المعروضة فقط (ملف ضخم)", "DXF modifié exporté (entités affichées seulement, gros fichier)", "Edited DXF exported with displayed entities only (huge file)"))
+      : t3(L("صُدّر DXF المعدّل مع العناصر المنقولة", "DXF modifié exporté avec les entités déplacées", "Edited DXF exported with the moved entities")));
+  };
   const editAction = (action: "move" | "copy" | "rotate" | "scale" | "mirror" | "delete") => {
+    // A selected source entity: Move nudges it, Delete returns it to
+    // its original place; the other ops stay markup-only for now.
+    if (selectionKind === "entity" && selectedEntityIndex !== null) {
+      if (action === "move") { moveSelectedEntityBy(view.w / 20, 0); return; }
+      if (action === "delete") { resetSelectedEntityMove(); return; }
+      setToolMsg(t3(L("للعنصر الأصلي: اسحبه للنقل، أو «حذف» لإعادته لمكانه", "Entité d'origine : glissez pour déplacer, Supprimer pour remettre en place", "Source entity: drag to move, Delete returns it to its place")));
+      return;
+    }
     if (!selectedShape) return;
     const step = view.w / 20;
     if (action === "delete") {
@@ -1650,6 +1755,10 @@ export function DxfScreen({
 
   // ----- FastView-style advanced markup edit ops (simple, working) -----
   const advancedEdit = (op: "trim" | "extend" | "offset" | "fillet" | "chamfer" | "divide") => {
+    if (selectionKind === "entity") {
+      setToolMsg(t3(L("هذه العملية لأشكال الرسم المضافة؛ العنصر الأصلي يُنقل بالسحب", "Opération pour le dessin ajouté ; l'entité d'origine se déplace en glissant", "That op is for added markup; drag the source entity to move it")));
+      return;
+    }
     const sh = selectedShape;
     if (!sh || sh.points.length < 2) {
       setToolMsg(t3(L("ارسم خطاً أو شكلاً وحدّده أولاً", "Dessinez et sélectionnez une forme", "Draw and select a shape first")));
@@ -1822,6 +1931,10 @@ ${all.join(", ")}`,
   const escCad = () => {
     setPanel(null);
     setDrawKind(null);
+    setMoveEntityMode(false);
+    setSelectedEntityIndex(null);
+    setEntityDrag(null);
+    dragEntityRef.current = null;
     setDraftPts([]);
     setMeasureMode("none");
     setMeasurePts([]);
@@ -1836,6 +1949,71 @@ ${all.join(", ")}`,
     const nice = [1, 2, 5, 10].map((m) => m * pow).find((v) => v >= raw) ?? 10 * pow;
     return { length: nice, pct: (nice / view.w) * 100 };
   })();
+  // Selection overlay for a source entity (orange geometry + dashed
+  // bbox + grips), drawn translated by the live drag offset.
+  const entityOverlay = (entity: DxfEntity, de: number, dn: number) => {
+    const moved = translateEntity(entity, de, dn);
+    const box = entityBbox(moved);
+    const pad = view.w * 0.012;
+    const sw = view.w / 110;
+    const stroke = "#ff7a00";
+    const grips: { e: number; n: number }[] = [
+      { e: box.minE - pad, n: box.minN - pad }, { e: box.maxE + pad, n: box.minN - pad },
+      { e: box.maxE + pad, n: box.maxN + pad }, { e: box.minE - pad, n: box.maxN + pad },
+    ];
+    let geometry: ReactNode = null;
+    if (moved.kind === "polyline" || moved.kind === "image") {
+      const pts = moved.pts.map((p) => `${p.e},${-p.n}`).join(" ");
+      geometry = moved.kind === "image" || moved.closed
+        ? <polygon points={pts} fill="#ff7a0022" stroke={stroke} strokeWidth={sw} strokeLinejoin="round" />
+        : <polyline points={pts} fill="none" stroke={stroke} strokeWidth={sw} strokeLinejoin="round" strokeLinecap="round" />;
+    } else if (moved.kind === "circle") {
+      geometry = <circle cx={moved.e} cy={-moved.n} r={Math.abs(moved.r)} fill="none" stroke={stroke} strokeWidth={sw} />;
+    } else if (moved.kind === "arc") {
+      let sweep = (moved.end - moved.start) % 360;
+      if (sweep < 0) sweep += 360;
+      const steps = Math.max(8, Math.ceil(sweep / 6));
+      const pts = Array.from({ length: steps + 1 }, (_, i) => {
+        const a = ((moved.start + (sweep * i) / steps) * Math.PI) / 180;
+        return `${moved.e + moved.r * Math.cos(a)},${-(moved.n + moved.r * Math.sin(a))}`;
+      }).join(" ");
+      geometry = <polyline points={pts} fill="none" stroke={stroke} strokeWidth={sw} strokeLinecap="round" />;
+    } else if (moved.kind === "text") {
+      geometry = (
+        <text x={moved.e} y={-moved.n}
+          fontSize={Math.max(moved.height, view.w / 40)} fontWeight={800} fill={stroke}
+          textAnchor={moved.halign === 1 ? "middle" : moved.halign === 2 ? "end" : "start"}
+          transform={moved.rotation ? `rotate(${-moved.rotation} ${moved.e} ${-moved.n})` : undefined}
+          stroke={darkCanvas ? "#000000" : "#ffffff"} strokeWidth={view.w / 500} paintOrder="stroke">
+          {moved.text}
+        </text>
+      );
+    } else {
+      const r = view.w / 55;
+      geometry = (
+        <g stroke={stroke} strokeWidth={sw}>
+          <circle cx={moved.e} cy={-moved.n} r={r} fill="#ff7a0033" />
+          <line x1={moved.e - r * 1.6} y1={-moved.n} x2={moved.e + r * 1.6} y2={-moved.n} />
+          <line x1={moved.e} y1={-moved.n - r * 1.6} x2={moved.e} y2={-moved.n + r * 1.6} />
+        </g>
+      );
+    }
+    return (
+      <g key="entity-selection">
+        <rect x={box.minE - pad} y={-(box.maxN + pad)}
+          width={Math.max(box.maxE - box.minE + pad * 2, pad * 2)}
+          height={Math.max(box.maxN - box.minN + pad * 2, pad * 2)}
+          fill="none" stroke={stroke} strokeWidth={view.w / 220}
+          strokeDasharray={`${view.w / 45} ${view.w / 70}`} />
+        {geometry}
+        {grips.map((g, i) => (
+          <rect key={i} x={g.e - view.w / 130} y={-g.n - view.w / 130}
+            width={view.w / 65} height={view.w / 65}
+            fill="#ffffff" stroke={stroke} strokeWidth={view.w / 220} />
+        ))}
+      </g>
+    );
+  };
   const shapePath = (sh: MarkupShape): string => {
     const pts = sh.points;
     if (sh.kind === "rect" && pts.length >= 2) {
@@ -2371,7 +2549,7 @@ ${all.join(", ")}`,
                 </label>
                 <span className="num min-w-0 flex-1 truncate text-sm font-bold">{fileName}</span>
                 <button type="button" aria-label={t3(L("حفظ", "Enregistrer", "Save"))}
-                  onClick={() => { saveMarkup(fileName, shapes); saveAnnotations(fileName, { notes: pins, measurements: pinnedMeasurements, pdfPins }); setToolMsg(t3(L("حُفظت التعليقات والرسم على الجهاز", "Annotations enregistrées", "Markup and notes saved on device"))); }}
+                  onClick={() => { saveMarkup(fileName, shapes); saveEntityMoves(fileName, entityMoves); saveAnnotations(fileName, { notes: pins, measurements: pinnedMeasurements, pdfPins }); setToolMsg(t3(L("حُفظت التعليقات والرسم والعناصر المنقولة على الجهاز", "Annotations et entités déplacées enregistrées", "Markup, notes and moved entities saved on device"))); }}
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
                   <Save size={18} aria-hidden />
                 </button>
@@ -2413,6 +2591,7 @@ ${all.join(", ")}`,
                       { label: L("وضع العرض: أسود/أبيض", "Mode d'affichage noir/blanc", "View Mode: black/white"), fn: () => setDarkCanvas((v) => !v) },
                       { label: L("الشبكة", "Grille", "Grid"), fn: () => setShowGrid((v) => !v) },
                       { label: L("معلومات الملف", "Informations du fichier", "File Information"), fn: () => setShowDetails(true) },
+                      { label: L("تصدير DXF المعدّل", "Exporter le DXF modifié", "Export edited DXF"), fn: exportEditedDxf },
                       { label: L("تصدير PNG", "Exporter PNG", "Export PNG"), fn: exportViewPng },
                       { label: L("تصدير PDF", "Exporter PDF", "Export PDF"), fn: exportViewPdf },
                       { label: L("إخفاء التعليقات", "Masquer les annotations", "Hide annotations"), fn: () => setHideAnnotations((v) => !v) },
@@ -2420,7 +2599,7 @@ ${all.join(", ")}`,
                       { label: L("إعادة توليد", "Régénérer", "Regen"), fn: () => setView(fitView(drawing, aspectRef.current)) },
                       { label: L("تفاصيل وملاءمة الشاشة", "Détails / plein écran", "Details / fullscreen"), fn: () => { setShowDetails((v) => !v); } },
                       { label: L("ملء الشاشة", "Plein écran", "Fullscreen"), fn: () => setStageFullscreen((v) => !v) },
-                      { label: L("مساعدة", "Aide", "Help"), fn: () => setToolMsg(t3(L("قرص للتكبير، سحب للتحريك، اختر تبويباً أسفل ثم أداة، واضغط على المخطط.", "Pincez pour zoomer, glissez pour déplacer, choisissez un onglet puis un outil.", "Pinch to zoom, drag to pan, pick a bottom tab then a tool, tap the drawing."))) },
+                      { label: L("مساعدة", "Aide", "Help"), fn: () => setToolMsg(t3(L("قرص للتكبير، سحب الفراغ لتحريك العرض، واسحب أي خط أو نص أو عنصر لنقله. اختر تبويباً أسفل ثم أداة.", "Pincez pour zoomer, glissez le vide pour la vue, glissez une ligne/un texte/une entité pour la déplacer.", "Pinch to zoom, drag empty space to pan, drag any line/text/entity to move it. Pick a bottom tab then a tool."))) },
                     ] as const).map(({ label, fn }) => (
                       <button key={label[2]} type="button" role="menuitem"
                         onClick={() => { fn(); setOverflowOpen(false); }}
@@ -2476,6 +2655,11 @@ ${all.join(", ")}`,
                         pinched: true,
                       };
                       dragShapeRef.current = null;
+                      // Pinch cancels an entity drag (overlay only,
+                      // nothing committed) and zooms as usual.
+                      dragEntityRef.current = null;
+                      setEntityDrag(null);
+                      tapEntityRef.current = null;
                       setPicking(null);
                     } else if (pts.length === 1) {
                       gestureRef.current = {
@@ -2492,17 +2676,44 @@ ${all.join(", ")}`,
                       } else if (measureMode !== "none" || drawKind) {
                         const rect = e.currentTarget.getBoundingClientRect();
                         setPicking(toPlan(e.clientX, e.clientY, rect));
-                      } else if (shapes.length > 0) {
+                      } else {
+                        // No draw/measure tool: a tap on a markup
+                        // shape drags it; a tap on a SOURCE entity
+                        // (line/text/circle…) selects and drags it
+                        // (pan locked); empty space pans. In explicit
+                        // move-entity mode the source entity wins.
                         const rect = e.currentTarget.getBoundingClientRect();
                         const v = viewRef.current;
                         const pt = {
                           e: v.cx + ((e.clientX - rect.left) / rect.width - 0.5) * v.w,
                           n: v.cy - ((e.clientY - rect.top) / rect.height - 0.5) * (v.w / (rect.width / rect.height)),
                         };
-                        const hit = hitShape(pt);
+                        const tol = v.w * 0.045;
+                        const hit = moveEntityMode ? null : hitShape(pt);
                         if (hit) {
                           setSelectedShapeId(hit.id);
+                          setSelectionKind("shape");
                           dragShapeRef.current = { id: hit.id, startE: pt.e, startN: pt.n, orig: hit.points, before: shapes };
+                        } else {
+                          const entityHit = hitTestEntity(shownEntities, bboxes, pt, tol, hidden);
+                          if (entityHit && (moveEntityMode || panel === "edit"
+                            || selectedEntityIndex === entityHit.index)) {
+                            const cur = entityMoves[entityMoveKey(space, entityHit.index)];
+                            setSelectedEntityIndex(entityHit.index);
+                            setSelectionKind("entity");
+                            dragEntityRef.current = {
+                              index: entityHit.index, startE: pt.e, startN: pt.n,
+                              origDe: cur?.de ?? 0, origDn: cur?.dn ?? 0,
+                              de: cur?.de ?? 0, dn: cur?.dn ?? 0,
+                              before: { shapes, moves: entityMoves },
+                            };
+                            setEntityDrag({ index: entityHit.index, de: 0, dn: 0 });
+                          } else if (entityHit) {
+                            tapEntityRef.current = { index: entityHit.index, x: e.clientX, y: e.clientY };
+                          } else if (moveEntityMode) {
+                            setSelectedEntityIndex(null);
+                            if (selectionKind === "entity") setSelectionKind(null);
+                          }
                         }
                       }
                     }
@@ -2535,6 +2746,20 @@ ${all.join(", ")}`,
                       return;
                     }
                     if (pts.length !== 1 || gesture.pinched) return;
+                    if (dragEntityRef.current) {
+                      // Pan is locked while dragging an entity; only
+                      // the overlay offset moves until pointer-up.
+                      const v = viewRef.current;
+                      const pt = {
+                        e: v.cx + ((e.clientX - rect.left) / rect.width - 0.5) * v.w,
+                        n: v.cy - ((e.clientY - rect.top) / rect.height - 0.5) * (v.w / (rect.width / rect.height)),
+                      };
+                      const d = dragEntityRef.current;
+                      d.de = d.origDe + pt.e - d.startE;
+                      d.dn = d.origDn + pt.n - d.startN;
+                      setEntityDrag({ index: d.index, de: pt.e - d.startE, dn: pt.n - d.startN });
+                      return;
+                    }
                     if (dragShapeRef.current) {
                       const v = viewRef.current;
                       const pt = {
@@ -2568,11 +2793,37 @@ ${all.join(", ")}`,
                     });
                   }}
                   onPointerUp={(e) => {
+                    if (dragEntityRef.current && pointersRef.current.size === 1) {
+                      const d = dragEntityRef.current;
+                      dragEntityRef.current = null;
+                      setEntityDrag(null);
+                      const movedBy = Math.hypot(d.de - d.origDe, d.dn - d.origDn);
+                      if (movedBy > viewRef.current.w * 0.002) {
+                        const raw = rawShownEntities[d.index];
+                        if (raw) {
+                          const key = entityMoveKey(space, d.index);
+                          const next = { ...entityMoves };
+                          if (d.de === 0 && d.dn === 0) delete next[key];
+                          else next[key] = { de: d.de, dn: d.dn, fp: entityFingerprint(raw) };
+                          setUndoStack((prev) => [...prev.slice(-49), d.before]);
+                          setRedoStack([]);
+                          setEntityMoves(next);
+                          setToolMsg(t3(L("نُقل العنصر وحُفظ على الجهاز — الملف الأصلي لم يتغير", "Entité déplacée et enregistrée — fichier d'origine inchangé", "Entity moved and saved on device — original file unchanged")));
+                        }
+                      }
+                    }
                     if (dragShapeRef.current && pointersRef.current.size === 1) {
-                      setUndoStack((prev) => [...prev.slice(-49), dragShapeRef.current!.before]);
+                      setUndoStack((prev) => [...prev.slice(-49), { shapes: dragShapeRef.current!.before, moves: entityMoves }]);
                       setRedoStack([]);
                       dragShapeRef.current = null;
                     }
+                    if (tapEntityRef.current && pointersRef.current.size === 1
+                      && Math.hypot(e.clientX - tapEntityRef.current.x, e.clientY - tapEntityRef.current.y) < 10) {
+                      setSelectedEntityIndex(tapEntityRef.current.index);
+                      setSelectionKind("entity");
+                      setToolMsg(t3(L("حُدّد العنصر — اسحبه الآن لنقله", "Entité sélectionnée — glissez-la pour la déplacer", "Entity selected — drag it now to move it")));
+                    }
+                    tapEntityRef.current = null;
                     const gesture = gestureRef.current;
                     const wasSingle = pointersRef.current.size === 1;
                     pointersRef.current.delete(e.pointerId);
@@ -2614,6 +2865,9 @@ ${all.join(", ")}`,
                     }
                   }}
                   onPointerCancel={(e) => {
+                    dragEntityRef.current = null;
+                    setEntityDrag(null);
+                    tapEntityRef.current = null;
                     pointersRef.current.delete(e.pointerId);
                     if (pointersRef.current.size === 0) {
                       gestureRef.current = null;
@@ -2633,6 +2887,7 @@ ${all.join(", ")}`,
                   prefs={prefs}
                   strokeBoost={strokeBoost}
                   dark={darkCanvas}
+                  excludeIndex={entityDrag?.index ?? null}
                   ariaLabel={t("معاينة المخطط")}
                   className="absolute inset-0 h-full w-full"
                   onDrawn={handleDrawn}
@@ -2647,6 +2902,9 @@ ${all.join(", ")}`,
                     stroke="#0B5D3B" strokeWidth={view.w / 500} strokeDasharray={`${view.w / 60} ${view.w / 90}`} opacity={0.55} />
                   <line x1={view.cx - view.w / 2} y1={0} x2={view.cx + view.w / 2} y2={0}
                     stroke="#0B5D3B" strokeWidth={view.w / 500} strokeDasharray={`${view.w / 60} ${view.w / 90}`} opacity={0.55} />
+                  {/* Selected source entity (drag overlay while moving) */}
+                  {selectedEntity && selectionKind === "entity"
+                    && entityOverlay(selectedEntity, entityDrag?.de ?? 0, entityDrag?.dn ?? 0)}
                   {/* Markup shapes drawn over the plan */}
                   {shapes.filter((sh) => !(hideAnnotations && sh.annotation)).map((sh) => {
                     const selected = selectedShape?.id === sh.id;
@@ -3180,6 +3438,7 @@ ${all.join(", ")}`,
                           { id: "point", icon: MapPin, label: L("نقطة", "Point", "Point"), fn: () => { setDrawKind("point"); setMeasureMode("none"); } },
                           { id: "polygon", icon: Pentagon, label: L("مضلع", "Polygone", "Polygon"), fn: () => { setDrawKind("polygon"); setMeasureMode("none"); } },
                         ] : panel === "edit" ? [
+                          { id: "moveEntity", icon: Move, label: L("نقل عنصر", "Déplacer entité", "Move entity"), fn: () => { setMoveEntityMode(true); setDrawKind(null); setMeasureMode("none"); setToolMsg(t3(L("اضغط خطاً أو نصاً أو أي عنصر واسحبه لنقله", "Touchez une ligne/un texte/une entité et glissez pour la déplacer", "Tap a line, text or any entity and drag to move it"))); } },
                           { id: "trim", icon: Scissors, label: L("قص", "Ajuster", "Trim"), fn: () => advancedEdit("trim") },
                           { id: "extend", icon: Expand, label: L("تمديد", "Prolonger", "Extend"), fn: () => advancedEdit("extend") },
                           { id: "offset", icon: Slash, label: L("إزاحة", "Décalage", "Offset"), fn: () => advancedEdit("offset") },
@@ -3212,10 +3471,11 @@ ${all.join(", ")}`,
                           { id: "dimDiameter", icon: Diameter, label: L("قطر", "Diamètre", "Diameter"), fn: () => { setDrawKind("dimDiameter"); setMeasureMode("none"); } },
                           { id: "dimArc", icon: Spline, label: L("طول قوس", "Longueur d'arc", "Arc Length"), fn: () => { setDrawKind("dimArc"); setMeasureMode("none"); } },
                         ]).map(({ id, icon: Icon, label, fn }) => {
-                          const active = drawKind === id || measureMode === id;
+                          const active = drawKind === id || measureMode === id
+                            || (id === "moveEntity" && moveEntityMode);
                           return (
                             <button key={id} type="button" aria-pressed={active}
-                              onClick={() => { fn(); setDraftPts([]); }}
+                              onClick={() => { if (id !== "moveEntity") setMoveEntityMode(false); fn(); setDraftPts([]); }}
                               className={`flex shrink-0 flex-col items-center gap-1 rounded-xl px-3 py-2.5 text-[11px] font-bold active:scale-95 ${active ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-white/10 text-white"}`}>
                               <Icon size={21} aria-hidden />{t3(label)}
                             </button>
@@ -3227,11 +3487,37 @@ ${all.join(", ")}`,
                       <div className="flex gap-1.5 overflow-x-auto pt-2">
                         {shapes.map((sh, i) => (
                           <button key={sh.id} type="button" aria-pressed={selectedShape?.id === sh.id}
-                            onClick={() => setSelectedShapeId(sh.id)}
+                            onClick={() => { setSelectedShapeId(sh.id); setSelectionKind("shape"); }}
                             className={`num shrink-0 rounded-full px-2.5 py-1.5 text-xs font-bold active:scale-95 ${selectedShape?.id === sh.id ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-white/10"}`}>
                             {i + 1} {sh.kind}
                           </button>
                         ))}
+                      </div>
+                    )}
+                    {panel === "edit" && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2 text-xs font-bold">
+                        <span className="min-w-0 flex-1 text-white/80">
+                          {selectedEntity && selectionKind === "entity"
+                            ? `${entityKindLabel(selectedEntity)} · ${selectedEntity.layer}`
+                              + (selectedEntity.kind === "text" ? ` · ${selectedEntity.text}` : "")
+                              + (selectedEntityMove
+                                ? ` · ΔE ${fmt(selectedEntityMove.de, 2)} ΔN ${fmt(selectedEntityMove.dn, 2)}`
+                                : "")
+                            : t3(L("اسحب أي خط أو نص أو عنصر لنقله", "Glissez une ligne/un texte/une entité pour la déplacer", "Drag any line, text or entity to move it"))}
+                        </span>
+                        {selectedEntityMove && selectionKind === "entity" && (
+                          <button type="button" onClick={resetSelectedEntityMove}
+                            className="shrink-0 rounded-full bg-white/10 px-2.5 py-1.5 active:scale-95">
+                            {t3(L("إعادة لمكانه", "Remettre en place", "Reset position"))}
+                          </button>
+                        )}
+                        {Object.keys(entityMoves).length > 0 && (
+                          <button type="button" onClick={exportEditedDxf}
+                            className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-2.5 py-1.5 text-[var(--on-accent)] active:scale-95">
+                            <FileDown size={14} aria-hidden />
+                            {t3(L("تصدير DXF المعدّل", "Exporter DXF modifié", "Export edited DXF"))}
+                          </button>
+                        )}
                       </div>
                     )}
                     {panel === "annotation" && (
