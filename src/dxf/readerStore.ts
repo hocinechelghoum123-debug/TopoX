@@ -22,10 +22,14 @@ export type MeasureMode = "none" | "distance" | "polygon" | "angle" | "coord" | 
 // Mini-CAD style reader chrome: slim right toolbar, floating tool
 // panels, and markup shapes drawn over the plan (the source file is
 // never modified; shapes persist per file name on-device).
-export type CadPanel = "annotation" | "draw" | "edit" | "layer" | "measure" | "dimension" | "color";
+export type CadPanel = "annotation" | "draw" | "edit" | "layer" | "measure" | "dimension" | "color"
+  | "survey" | "insert";
 export type DrawKind = "point" | "line" | "polyline" | "polygon" | "rect" | "circle" | "arc" | "text" | "dimension"
   | "sketch" | "smartpen" | "arrow" | "revcloud" | "leader" | "multileader" | "ellipse" | "image" | "recording"
-  | "dimLinear" | "dimAngular" | "dimRadius" | "dimDiameter" | "dimArc";
+  | "dimLinear" | "dimAngular" | "dimRadius" | "dimDiameter" | "dimArc"
+  // Inserted ready elements (anchor + size-vector points, see surveyTools).
+  | "insertNorth" | "insertScale" | "insertBenchmark"
+  | "insertMarker" | "insertLabel" | "insertTable";
 export interface MarkupShape {
   id: string;
   kind: DrawKind;

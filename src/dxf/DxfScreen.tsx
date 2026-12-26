@@ -17,7 +17,8 @@ AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
   Plus, RotateCw, Scaling, Spline, Square, StickyNote, Waypoints,
   Star, MoreVertical, Palette, Mic, Image as ImageIcon, ArrowUpRight,
   Cloud, Slash, Scissors, Expand, Slice, CornerUpRight, RefreshCw, List, Hash, Gauge, CircleDot, Diameter, ChevronRight,
-  Radius, Baseline, AudioLines, FolderOpen, PanelLeft, SlidersHorizontal, } from "lucide-react";
+  Radius, Baseline, AudioLines, FolderOpen, PanelLeft, SlidersHorizontal,
+  Calculator, Compass, Table, Tag, Navigation, PictureInPicture2, } from "lucide-react";
 import { api } from "../api";
 import { deleteBlob, getBlob, putBlob } from "../local/store";
 
@@ -75,6 +76,11 @@ import {
   armOpenAttempt, capsForProfile, clearOpenAttempt, consumeCrashLoopFlag,
   detectMemoryProfile, type MemoryProfile,
 } from "./memoryProfile";
+import {
+  SURVEY_MIN_POINTS, chooseBubbleMode, clampBubblePos, computeSurvey,
+  insertGeometry, insertSize, isInsertKind, markupToEntities, surveyOverlay,
+  type InsertKind, type SurveyResult, type SurveyTool,
+} from "./surveyTools";
 
 
 const PALETTE = ["#0B5D3B", "#F5C400", "#16a34a", "#2563eb", "#dc2626", "#0891b2", "#c026d3", "#65a30d"];
@@ -217,6 +223,30 @@ export function DxfScreen({
   // CAD stage chrome: open toolbar panel, markup drawing, live aspect.
   const [panel, setPanel] = useState<CadPanel | null>(null);
   const [drawKind, setDrawKind] = useState<DrawKind | null>(null);
+  // Survey Center: calculations from points picked on the drawing.
+  const [surveyTool, setSurveyTool] = useState<SurveyTool | null>(null);
+  const [surveyPts, setSurveyPts] = useState<MeasurePoint[]>([]);
+  const [surveyDist, setSurveyDist] = useState("10");
+  const [surveyBearing, setSurveyBearing] = useState("0");
+  const [surveySaved, setSurveySaved] = useState(false);
+  // Insert ready elements: tap places the anchor.
+  const [insertKind, setInsertKind] = useState<InsertKind | null>(null);
+  // Bubble minimize: in-app draggable snapshot bubble (PiP where the
+  // browser truly supports streaming the canvas; see surveyTools).
+  const [bubble, setBubble] = useState<{ x: number; y: number; img: string } | null>(null);
+  const bubbleDragRef = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
+  const pipVideoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const video = pipVideoRef.current;
+    if (!video) return;
+    const onLeave = () => {
+      const stream = video.srcObject as MediaStream | null;
+      stream?.getTracks().forEach((track) => { track.stop(); });
+      video.srcObject = null;
+    };
+    video.addEventListener("leavepictureinpicture", onLeave);
+    return () => video.removeEventListener("leavepictureinpicture", onLeave);
+  }, []);
   const [draftPts, setDraftPts] = useState<{ e: number; n: number }[]>([]);
   const [shapes, setShapes] = useState<MarkupShape[]>([]);
   const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
@@ -607,8 +637,9 @@ export function DxfScreen({
   // up to 30k point objects retained from open, for a tool the user
   // may never pick, is exactly the retention that kills iOS tabs.
   const snapActive = measureMode !== "none" || drawKind !== null
+    || surveyTool !== null || insertKind !== null
     || panel === "measure" || panel === "draw" || panel === "dimension"
-    || panel === "annotation";
+    || panel === "annotation" || panel === "survey" || panel === "insert";
   const snapData = useMemo(() => {
     const points: { e: number; n: number; kind: string }[] = [];
     const segments: { a: { e: number; n: number }; b: { e: number; n: number } }[] = [];
@@ -1816,6 +1847,167 @@ export function DxfScreen({
     const min = drawKind === "polygon" ? 3 : 2;
     if (draftPts.length >= min) finishShape(drawKind, draftPts);
   };
+
+  // ----- Survey Center: calculations from picked drawing points -----
+  const surveyResult: SurveyResult | null = surveyTool
+    ? computeSurvey(surveyTool, surveyPts, {
+        distance: Number(surveyDist.replace(",", ".")),
+        bearingDeg: Number(surveyBearing.replace(",", ".")),
+      })
+    : null;
+  const addSurveyPoint = (p: MeasurePoint) => {
+    if (!surveyTool) return;
+    setSurveySaved(false);
+    setSurveyPts((prev) => {
+      // Fixed-count tools restart on the next tap after a result;
+      // area/stakeout keep collecting until cleared.
+      const fixed = surveyTool === "dist" ? 2
+        : surveyTool === "intersect" ? 4
+        : surveyTool === "pointFrom" ? 1 : Infinity;
+      return prev.length >= fixed ? [p] : [...prev.slice(-60), p];
+    });
+  };
+  const surveyToolLabel = (tool: SurveyTool) => t3(
+    tool === "dist" ? L("مسافة واتجاه", "Distance et gisement", "Distance & bearing")
+      : tool === "area" ? L("مساحة", "Surface", "Area")
+      : tool === "intersect" ? L("تقاطع خطين", "Intersection de lignes", "Line intersection")
+      : tool === "pointFrom" ? L("نقطة من نقطة", "Point depuis un point", "Point from point")
+      : L("توقيع", "Implantation", "Stakeout"),
+  );
+  const surveyRows = (result: SurveyResult): [string, string][] => {
+    const m = (v: number) => `${fmt(v, dec)} m`;
+    switch (result.tool) {
+      case "dist": return [
+        [t3(L("المسافة", "Distance", "Distance")), m(result.distance)],
+        [t3(L("الاتجاه — Gisement", "Gisement", "Bearing")), formatDMS(result.bearingDeg)],
+        ["ΔE / ΔN", `${fmt(result.dE, dec)} / ${fmt(result.dN, dec)}`],
+      ];
+      case "area": return [
+        [t3(L("المساحة", "Surface", "Area")), `${fmt(result.area, 2)} m²`],
+        [t3(L("المساحة (هكتار)", "Surface (ha)", "Area (ha)")), `${fmt(result.hectares, 4)} ha`],
+        [t3(L("المحيط", "Périmètre", "Perimeter")), m(result.perimeter)],
+      ];
+      case "intersect": return [
+        ["E", fmt(result.point.e, dec)], ["N", fmt(result.point.n, dec)],
+        [t3(L("زاوية التقاطع", "Angle d'intersection", "Intersection angle")), formatDMS(result.angleDeg)],
+        [t3(L("من النقطة 1", "Depuis le point 1", "From point 1")), m(result.distFromA)],
+        [t3(L("من النقطة 3", "Depuis le point 3", "From point 3")), m(result.distFromC)],
+      ];
+      case "pointFrom": return [
+        ["E", fmt(result.point.e, dec)], ["N", fmt(result.point.n, dec)],
+        [t3(L("المسافة", "Distance", "Distance")), m(result.distance)],
+        [t3(L("الاتجاه — Gisement", "Gisement", "Bearing")), formatDMS(result.bearingDeg)],
+      ];
+      case "stakeout": return [
+        [t3(L("اتجاه الخلفية", "Gisement arrière", "Backsight bearing")), formatDMS(result.backsightBearing)],
+        ...result.rows.map((row): [string, string] => [
+          row.name,
+          `${m(row.distance)} · ${formatDMS(row.bearingDeg)} · ∠ ${formatDMS(row.angleFromBacksight)}`,
+        ]),
+      ];
+    }
+  };
+  const saveSurvey = useMutation({
+    mutationFn: () => {
+      if (!surveyTool || !surveyResult) throw new Error("no result");
+      return api.saveCalculation({
+        type: "dxf-measure",
+        title: `Survey Center · ${surveyToolLabel(surveyTool)} — ${fileName}`,
+        inputs: {
+          [t("الملف")]: fileName,
+          [t3(L("النقاط الملتقطة", "Points relevés", "Picked points"))]: surveyPts
+            .map((pt, i) => `${i + 1}: E=${fmt(pt.e, dec)} N=${fmt(pt.n, dec)}${pt.snapKind ? ` (${pt.snapKind})` : ""}`)
+            .join(" · "),
+        },
+        results: Object.fromEntries(surveyRows(surveyResult)),
+        projectId: null,
+      });
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["state"] });
+      setSurveySaved(true);
+    },
+    onError: () => setToolMsg(t3(L("تعذّر حفظ النتيجة في التقارير", "Échec d'enregistrement du résultat", "Could not save the result to Reports"))),
+  });
+
+  // ----- Insert ready elements (anchor tap, size from current view) --
+  const placeInsert = (kind: InsertKind, anchor: { e: number; n: number }) => {
+    const w = viewRef.current.w;
+    const niceScale = (() => {
+      const raw = w / 5;
+      const pow = 10 ** Math.floor(Math.log10(Math.max(raw, 1e-9)));
+      return [1, 2, 5, 10].map((mult) => mult * pow).find((v) => v >= raw) ?? 10 * pow;
+    })();
+    const size = kind === "insertScale" ? niceScale
+      : kind === "insertNorth" ? w / 7
+      : kind === "insertTable" ? w / 2.6
+      : kind === "insertLabel" ? w / 24
+      : w / 13;
+    const create = (text: string | undefined) => {
+      const shape: MarkupShape = {
+        id: `${Date.now()}-${kind}`, kind,
+        points: [anchor, { e: anchor.e + size, n: anchor.n }],
+        text, color: colorMode === "color" ? markupColor : undefined,
+        layer: currentLayer,
+      };
+      commitShapes([...shapes, shape]);
+      setSelectedShapeId(shape.id);
+      setSelectionKind("shape");
+      setToolMsg(t3(L("أُدرج العنصر وحُفظ على الجهاز — اسحبه لنقله", "Élément inséré et enregistré — glissez pour déplacer", "Element inserted and saved on device — drag to move it")));
+    };
+    if (kind === "insertNorth" || kind === "insertScale") { create(undefined); return; }
+    const promptTitle = kind === "insertTable"
+      ? t3(L("صفوف الجدول: خلايا بفواصل ، وصفوف بـ ;", "Lignes : cellules par , lignes par ;", "Table rows: cells by , rows by ;"))
+      : kind === "insertBenchmark"
+        ? t3(L("اسم البنش مارك", "Nom du repère", "Benchmark name"))
+        : kind === "insertMarker"
+          ? t3(L("اسم النقطة", "Nom du point", "Point name"))
+          : t3(L("اكتب النص", "Texte", "Text"));
+    askPrompt(promptTitle, kind === "insertBenchmark" ? "BM" : "", "text", (raw) => {
+      if (raw === null) return;
+      create(raw.trim() || undefined);
+    });
+  };
+
+  // ----- Bubble minimize (PiP where supported, else in-app bubble) --
+  const minimizeToBubble = async () => {
+    const source = previewRef.current?.querySelector("canvas");
+    const video = pipVideoRef.current;
+    const support = {
+      captureStream: !!source && typeof source.captureStream === "function",
+      videoPiP: !!video && typeof video.requestPictureInPicture === "function",
+      webkitPiP: !!video && typeof (video as HTMLVideoElement & {
+        webkitSetPresentationMode?: unknown;
+      }).webkitSetPresentationMode === "function",
+    };
+    if (chooseBubbleMode(support) === "pip" && source && video) {
+      try {
+        video.srcObject = source.captureStream(12);
+        await video.play();
+        if (support.videoPiP) await video.requestPictureInPicture();
+        else (video as HTMLVideoElement & {
+          webkitSetPresentationMode: (mode: string) => void;
+        }).webkitSetPresentationMode("picture-in-picture");
+        setToolMsg(t3(L("المخطط في فقاعة عائمة — أغلقها للعودة", "Plan en bulle flottante — fermez-la pour revenir", "Drawing in a floating bubble — close it to return")));
+        return;
+      } catch { /* fall through to the in-app bubble */ }
+    }
+    // In-app bubble: small snapshot (memory-light), draggable, tap
+    // reopens the full drawing. iOS Safari cannot float a web page
+    // over other apps, so this bubble lives inside TOPOX — said
+    // plainly instead of faking a system bubble.
+    const snap = composeViewCanvas(480, 360, 36);
+    setBubble({
+      x: Math.max(0, window.innerWidth - 168),
+      y: Math.max(0, window.innerHeight - 240),
+      img: snap ? snap.toDataURL("image/jpeg", 0.72) : "",
+    });
+    setToolMsg(t3(L(
+      "فقاعة داخل TOPOX: اسحبها وانقرها لإعادة الفتح. آيفون لا يسمح بفقاعة فوق التطبيقات الأخرى.",
+      "Bulle dans TOPOX : glissez-la, touchez pour rouvrir. iOS ne permet pas de bulle sur les autres apps.",
+      "Bubble inside TOPOX: drag it, tap to reopen. iOS does not allow a bubble over other apps.",
+    )));
+  };
   const selectedShape = shapes.find((sh) => sh.id === selectedShapeId)
     ?? shapes[shapes.length - 1] ?? null;
   const transformSelected = (fn: (pt: { e: number; n: number }, c: { e: number; n: number }) => { e: number; n: number }) => {
@@ -1950,7 +2142,9 @@ export function DxfScreen({
     const base = fileName.replace(/\.(dxf|dwg)$/i, "") || "topox";
     downloadText(
       `${base}-edited.dxf`,
-      generateEntitiesDxf(shownEntities, drawing.units),
+      // Source entities (moves/overrides applied) plus markup and
+      // inserted elements flattened to primitives.
+      generateEntitiesDxf([...shownEntities, ...markupToEntities(shapes)], drawing.units),
       "application/dxf;charset=utf-8",
     );
     setToolMsg(drawing.hugeMode || drawing.truncated > 0
@@ -2172,6 +2366,9 @@ ${all.join(", ")}`,
   const escCad = () => {
     setPanel(null);
     setDrawKind(null);
+    setSurveyTool(null);
+    setSurveyPts([]);
+    setInsertKind(null);
     setMoveEntityMode(false);
     setSelectedEntityIndex(null);
     setEntityDrag(null);
@@ -2182,7 +2379,8 @@ ${all.join(", ")}`,
     setPendingPin(null);
     setPicking(null);
   };
-  const cadActive = panel !== null || drawKind !== null || measureMode !== "none";
+  const cadActive = panel !== null || drawKind !== null || measureMode !== "none"
+    || surveyTool !== null || insertKind !== null;
   // Nice round scale-bar length covering roughly a fifth of the view.
   const scaleBar = (() => {
     const raw = view.w / 5;
@@ -2790,7 +2988,25 @@ ${all.join(", ")}`,
 
         {drawing && (
           <>
-            <Card className={`relative order-1 !p-0 overflow-hidden bg-black !rounded-none !shadow-none !ring-0 ${stageFullscreen ? "fixed inset-0 z-50" : showDetails ? "h-dvh shrink-0" : "min-h-0 flex-1"}`}>
+            {bubble && (
+              <div className="order-1 flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+                <PictureInPicture2 size={40} aria-hidden className="text-[var(--accent-ink)]" />
+                <p className="num font-black">{fileName}</p>
+                <p className="max-w-sm text-sm text-[var(--dim)]">
+                  {t3(L(
+                    "المخطط مصغّر إلى فقاعة داخل TOPOX. اسحب الفقاعة وانقرها لإعادة فتح المخطط كاملاً.",
+                    "Plan réduit en bulle dans TOPOX. Glissez la bulle et touchez-la pour rouvrir le plan.",
+                    "Drawing minimized to a bubble inside TOPOX. Drag the bubble and tap it to reopen the full drawing.",
+                  ))}
+                </p>
+                <button type="button" onClick={() => setBubble(null)}
+                  className="flex h-11 items-center gap-2 rounded-full bg-[var(--accent)] px-5 font-black text-[var(--on-accent)] active:scale-95">
+                  <Maximize2 size={18} aria-hidden />
+                  {t3(L("إعادة فتح المخطط", "Rouvrir le plan", "Reopen drawing"))}
+                </button>
+              </div>
+            )}
+            <Card className={`relative order-1 !p-0 overflow-hidden bg-black !rounded-none !shadow-none !ring-0 ${bubble ? "hidden" : stageFullscreen ? "fixed inset-0 z-50" : showDetails ? "h-dvh shrink-0" : "min-h-0 flex-1"}`}>
               {/* FastView-style top bar, overlaying the full-screen canvas */}
               <div
                 className="absolute inset-x-0 top-0 z-30 flex items-center gap-1 bg-[#111] text-white"
@@ -2802,7 +3018,7 @@ ${all.join(", ")}`,
                 }}
               >
                 <button type="button" aria-label={t3(L("إغلاق الملف", "Fermer le fichier", "Close file"))}
-                  onClick={() => { setDrawing(null); setStageFullscreen(false); escCad(); }}
+                  onClick={() => { setDrawing(null); setStageFullscreen(false); setBubble(null); escCad(); }}
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
                   <XIcon size={19} aria-hidden />
                 </button>
@@ -2873,6 +3089,7 @@ ${all.join(", ")}`,
                     style={{ top: "calc(env(safe-area-inset-top) + 56px)" }}
                     onPointerDown={(e) => e.stopPropagation()}>
                     {([
+                      { label: L("تصغير المخطط إلى فقاعة", "Réduire le plan en bulle", "Minimize drawing to bubble"), fn: () => { void minimizeToBubble(); } },
                       { label: L("وضع العرض: أسود/أبيض", "Mode d'affichage noir/blanc", "View Mode: black/white"), fn: () => setDarkCanvas((v) => !v) },
                       { label: L("الشبكة", "Grille", "Grid"), fn: () => setShowGrid((v) => !v) },
                       { label: L("معلومات الملف", "Informations du fichier", "File Information"), fn: () => setShowDetails(true) },
@@ -2958,7 +3175,7 @@ ${all.join(", ")}`,
                         const pt = toPlan(e.clientX, e.clientY, rect);
                         sketchingRef.current = true;
                         setDraftPts([{ e: pt.e, n: pt.n }]);
-                      } else if (measureMode !== "none" || drawKind) {
+                      } else if (measureMode !== "none" || drawKind || surveyTool || insertKind) {
                         const rect = e.currentTarget.getBoundingClientRect();
                         setPicking(toPlan(e.clientX, e.clientY, rect));
                       } else {
@@ -3068,7 +3285,7 @@ ${all.join(", ")}`,
                       });
                       return;
                     }
-                    if (measureMode !== "none" || drawKind) {
+                    if (measureMode !== "none" || drawKind || surveyTool || insertKind) {
                       schedulePicking(toPlan(e.clientX, e.clientY, rect));
                       return;
                     }
@@ -3137,11 +3354,15 @@ ${all.join(", ")}`,
                           : draftPts;
                         finishShape(drawKind, pts);
                       } else setDraftPts([]);
-                    } else if ((measureMode !== "none" || drawKind) && wasSingle
+                    } else if ((measureMode !== "none" || drawKind || surveyTool || insertKind) && wasSingle
                       && gesture && !gesture.pinched) {
                       const rect = e.currentTarget.getBoundingClientRect();
                       const pt = toPlan(e.clientX, e.clientY, rect);
-                      if (drawKind) {
+                      if (insertKind) {
+                        placeInsert(insertKind, { e: pt.e, n: pt.n });
+                      } else if (surveyTool) {
+                        addSurveyPoint(pt);
+                      } else if (drawKind) {
                         addDrawPoint({ e: pt.e, n: pt.n });
                       } else if (measureMode === "note") {
                         setPendingPin({ e: pt.e, n: pt.n });
@@ -3201,6 +3422,33 @@ ${all.join(", ")}`,
                     const selected = selectedShape?.id === sh.id;
                     const stroke = selected ? "#ff7a00" : (sh.color ?? (darkCanvas ? "#F5C400" : "#0B5D3B"));
                     const sw = view.w / (selected ? 130 : 180);
+                    if (isInsertKind(sh.kind) && sh.points[0]) {
+                      const geo = insertGeometry(sh.kind, sh.points[0], insertSize(sh), sh.text);
+                      return (
+                        <g key={sh.id}>
+                          {geo.polylines.map((line, i) => line.closed
+                            ? <polygon key={i} points={line.pts.map((p) => `${p.e},${-p.n}`).join(" ")}
+                                fill={line.filled ? stroke : "none"} stroke={stroke}
+                                strokeWidth={sw} strokeLinejoin="round" />
+                            : <polyline key={i} points={line.pts.map((p) => `${p.e},${-p.n}`).join(" ")}
+                                fill="none" stroke={stroke} strokeWidth={sw} strokeLinejoin="round" />)}
+                          {geo.circles.map((c, i) => (
+                            <circle key={`c${i}`} cx={c.e} cy={-c.n} r={c.r}
+                              fill="none" stroke={stroke} strokeWidth={sw} />
+                          ))}
+                          {geo.points.map((p, i) => (
+                            <circle key={`p${i}`} cx={p.e} cy={-p.n} r={view.w / 110} fill={stroke} />
+                          ))}
+                          {geo.texts.map((tx, i) => (
+                            <text key={`t${i}`} x={tx.e} y={-tx.n} fontSize={tx.height}
+                              fontWeight={800} fill={stroke}
+                              textAnchor={tx.halign === 1 ? "middle" : tx.halign === 2 ? "end" : "start"}
+                              stroke={darkCanvas ? "#000000" : "#ffffff"}
+                              strokeWidth={view.w / 600} paintOrder="stroke">{tx.text}</text>
+                          ))}
+                        </g>
+                      );
+                    }
                     if (sh.kind === "text" && sh.points[0]) {
                       return <text key={sh.id} x={sh.points[0].e} y={-sh.points[0].n}
                         fontSize={view.w / 28} fontWeight={800} fill={stroke}
@@ -3383,6 +3631,57 @@ ${all.join(", ")}`,
                       )}
                     </g>
                   ))}
+                  {surveyTool && surveyPts.length > 0 && (() => {
+                    const overlay = surveyOverlay(surveyResult, surveyPts);
+                    const cyan = "#22d3ee";
+                    return (
+                      <g>
+                        {surveyTool === "area" && surveyPts.length >= 3 ? (
+                          <polygon points={surveyPts.map((p) => `${p.e},${-p.n}`).join(" ")}
+                            fill="#22d3ee2b" stroke={cyan} strokeWidth={view.w / 160} strokeLinejoin="round" />
+                        ) : surveyPts.length >= 2 && surveyTool !== "stakeout" && surveyTool !== "pointFrom" ? (
+                          <polyline points={surveyPts.map((p) => `${p.e},${-p.n}`).join(" ")}
+                            fill="none" stroke={cyan} strokeWidth={view.w / 160}
+                            strokeDasharray={`${view.w / 70} ${view.w / 110}`} strokeLinejoin="round" />
+                        ) : null}
+                        {overlay.lines.map((line, i) => (
+                          <polyline key={i} points={line.map((p) => `${p.e},${-p.n}`).join(" ")}
+                            fill="none" stroke={cyan} strokeWidth={view.w / 190} strokeLinejoin="round" />
+                        ))}
+                        {surveyPts.map((p, i) => (
+                          <g key={i}>
+                            <circle cx={p.e} cy={-p.n} r={view.w / 85}
+                              fill={p.snapped ? "#16a34a" : cyan}
+                              stroke="#ffffff" strokeWidth={view.w / 400} />
+                            <text x={p.e + view.w / 55} y={-p.n - view.w / 55}
+                              fontSize={view.w / 32} fontWeight={800} fill={cyan}
+                              stroke="#000000" strokeWidth={view.w / 600} paintOrder="stroke">
+                              {surveyTool === "stakeout"
+                                ? (i === 0 ? "S" : i === 1 ? "BS" : `T${i - 1}`)
+                                : i + 1}
+                            </text>
+                          </g>
+                        ))}
+                        {overlay.point && (
+                          <g>
+                            <circle cx={overlay.point.e} cy={-overlay.point.n} r={view.w / 60}
+                              fill="none" stroke="#ff7a00" strokeWidth={view.w / 200} />
+                            <line x1={overlay.point.e - view.w / 38} y1={-overlay.point.n}
+                              x2={overlay.point.e + view.w / 38} y2={-overlay.point.n}
+                              stroke="#ff7a00" strokeWidth={view.w / 280} />
+                            <line x1={overlay.point.e} y1={-overlay.point.n - view.w / 38}
+                              x2={overlay.point.e} y2={-overlay.point.n + view.w / 38}
+                              stroke="#ff7a00" strokeWidth={view.w / 280} />
+                            <text x={overlay.point.e + view.w / 45} y={-overlay.point.n - view.w / 45}
+                              fontSize={view.w / 34} fontWeight={800} fill="#ff7a00"
+                              stroke="#000000" strokeWidth={view.w / 600} paintOrder="stroke">
+                              {`E=${fmt(overlay.point.e, dec)} N=${fmt(overlay.point.n, dec)}`}
+                            </text>
+                          </g>
+                        )}
+                      </g>
+                    );
+                  })()}
                   {picking && (
                     <g>
                       <circle cx={picking.e} cy={-picking.n} r={view.w / 55}
@@ -3719,7 +4018,120 @@ ${all.join(", ")}`,
                 {panel && (
                   <div role="dialog" aria-label={t3(L("أدوات", "Outils", "Tools"))}
                     className="max-h-56 overflow-y-auto border-t border-white/10 px-2 py-2">
-                    {panel === "layer" ? (
+                    {panel === "survey" ? (
+                      <div>
+                        <div className="flex gap-1.5 overflow-x-auto pb-2">
+                          {([
+                            { id: "dist", icon: Ruler },
+                            { id: "area", icon: Shapes },
+                            { id: "intersect", icon: Crosshair },
+                            { id: "pointFrom", icon: Navigation },
+                            { id: "stakeout", icon: MapPin },
+                          ] as const).map(({ id, icon: Icon }) => (
+                            <button key={id} type="button" aria-pressed={surveyTool === id}
+                              onClick={() => {
+                                setSurveyTool(id); setSurveyPts([]); setSurveySaved(false);
+                                setDrawKind(null); setMeasureMode("none"); setInsertKind(null);
+                              }}
+                              className={`flex shrink-0 flex-col items-center gap-1 rounded-xl px-3 py-2.5 text-[11px] font-bold active:scale-95 ${surveyTool === id ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-white/10 text-white"}`}>
+                              <Icon size={21} aria-hidden />{surveyToolLabel(id)}
+                            </button>
+                          ))}
+                        </div>
+                        {surveyTool === "pointFrom" && (
+                          <div className="flex flex-wrap items-center gap-2 pb-2 text-xs font-bold">
+                            <label className="flex items-center gap-1">
+                              {t3(L("المسافة (م)", "Distance (m)", "Distance (m)"))}
+                              <input type="number" inputMode="decimal" dir="ltr" value={surveyDist}
+                                aria-label={t3(L("المسافة (م)", "Distance (m)", "Distance (m)"))}
+                                onChange={(e) => { setSurveyDist(e.target.value); setSurveySaved(false); }}
+                                className="num h-10 w-24 rounded-xl border border-white/20 bg-black px-2 text-white" />
+                            </label>
+                            <label className="flex items-center gap-1">
+                              {t3(L("الاتجاه °", "Gisement °", "Bearing °"))}
+                              <input type="number" inputMode="decimal" dir="ltr" value={surveyBearing}
+                                aria-label={t3(L("الاتجاه بالدرجات", "Gisement en degrés", "Bearing in degrees"))}
+                                onChange={(e) => { setSurveyBearing(e.target.value); setSurveySaved(false); }}
+                                className="num h-10 w-24 rounded-xl border border-white/20 bg-black px-2 text-white" />
+                            </label>
+                          </div>
+                        )}
+                        <p className="pb-1 text-xs font-bold text-white/70" role="status">
+                          {surveyTool
+                            ? `${surveyToolLabel(surveyTool)} · ${surveyPts.length}/${SURVEY_MIN_POINTS[surveyTool]}+ ${t3(L("نقطة — انقر على المخطط، الالتقاط يعمل", "points — touchez le plan, accrochage actif", "points — tap the drawing, snapping is on"))}`
+                            : t3(L("اختر حساباً ثم انقر نقاطه على المخطط", "Choisissez un calcul puis touchez ses points", "Pick a calculation, then tap its points on the drawing"))}
+                          {surveyTool === "stakeout" && surveyPts.length >= 2
+                            ? ` · ${t3(L("المحطة S ثم الخلفية BS ثم الأهداف", "Station S, arrière BS, puis cibles", "Station S, backsight BS, then targets"))}`
+                            : ""}
+                        </p>
+                        {surveyResult ? (
+                          <div className="rounded-xl bg-white/10 px-3 py-2">
+                            {surveyRows(surveyResult).map(([label, value]) => (
+                              <p key={label} className="num flex items-baseline justify-between gap-3 py-0.5 text-sm">
+                                <span className="font-bold text-white/70">{label}</span>
+                                <span className="font-black text-[var(--accent)]">{value}</span>
+                              </p>
+                            ))}
+                          </div>
+                        ) : surveyTool && surveyPts.length >= SURVEY_MIN_POINTS[surveyTool] ? (
+                          <p className="text-sm font-bold text-amber-300" role="status">
+                            {t3(L("لا حل: الخطان متوازيان أو المدخلات ناقصة", "Pas de solution : lignes parallèles ou entrées manquantes", "No solution: parallel lines or missing inputs"))}
+                          </p>
+                        ) : null}
+                        <div className="flex flex-wrap gap-1.5 pt-2">
+                          <button type="button" disabled={!surveyResult || saveSurvey.isPending || surveySaved}
+                            onClick={() => saveSurvey.mutate()}
+                            className="flex h-10 items-center gap-1 rounded-full bg-[var(--accent)] px-3.5 text-xs font-black text-[var(--on-accent)] active:scale-95 disabled:opacity-50">
+                            {surveySaved ? <Check size={15} aria-hidden /> : <Save size={15} aria-hidden />}
+                            {surveySaved
+                              ? t3(L("حُفظ في التقارير", "Enregistré", "Saved to Reports"))
+                              : t3(L("حفظ في تقرير", "Enregistrer", "Save report"))}
+                          </button>
+                          <button type="button" disabled={surveyPts.length === 0}
+                            onClick={() => { setSurveyPts(surveyPts.slice(0, -1)); setSurveySaved(false); }}
+                            className="flex h-10 items-center gap-1 rounded-full bg-white/10 px-3.5 text-xs font-black active:scale-95 disabled:opacity-50">
+                            <Undo2 size={15} aria-hidden />
+                            {t3(L("تراجع عن نقطة", "Retirer un point", "Undo point"))}
+                          </button>
+                          <button type="button" disabled={surveyPts.length === 0}
+                            onClick={() => { setSurveyPts([]); setSurveySaved(false); }}
+                            className="flex h-10 items-center gap-1 rounded-full bg-white/10 px-3.5 text-xs font-black active:scale-95 disabled:opacity-50">
+                            <Eraser size={15} aria-hidden />
+                            {t3(L("مسح", "Effacer", "Clear"))}
+                          </button>
+                        </div>
+                      </div>
+                    ) : panel === "insert" ? (
+                      <div>
+                        <div className="flex gap-1.5 overflow-x-auto pb-1">
+                          {([
+                            { id: "insertNorth", icon: Compass, label: L("سهم الشمال", "Flèche nord", "North arrow") },
+                            { id: "insertScale", icon: Ruler, label: L("مقياس رسم", "Échelle graphique", "Scale bar") },
+                            { id: "insertBenchmark", icon: Triangle, label: L("بنش مارك", "Repère", "Benchmark") },
+                            { id: "insertMarker", icon: MapPin, label: L("علامة نقطة", "Marqueur", "Point marker") },
+                            { id: "insertLabel", icon: Tag, label: L("وسم نصي", "Étiquette", "Text label") },
+                            { id: "insertTable", icon: Table, label: L("جدول", "Tableau", "Table") },
+                          ] as const).map(({ id, icon: Icon, label }) => (
+                            <button key={id} type="button" aria-pressed={insertKind === id}
+                              onClick={() => {
+                                setInsertKind(id); setDrawKind(null);
+                                setMeasureMode("none"); setSurveyTool(null);
+                                setToolMsg(t3(L("انقر موضع العنصر على المخطط", "Touchez l'emplacement sur le plan", "Tap where the element goes on the drawing")));
+                              }}
+                              className={`flex shrink-0 flex-col items-center gap-1 rounded-xl px-3 py-2.5 text-[11px] font-bold active:scale-95 ${insertKind === id ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-white/10 text-white"}`}>
+                              <Icon size={21} aria-hidden />{t3(label)}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="pt-1 text-xs text-white/60">
+                          {t3(L(
+                            "العنصر يُحفظ على الجهاز، يُسحب ويُحذف من التحرير، ويخرج في DXF المعدّل.",
+                            "Élément enregistré sur l'appareil, déplaçable/supprimable, exporté dans le DXF modifié.",
+                            "Saved on device, drag/delete in Edit, and included in the edited DXF export.",
+                          ))}
+                        </p>
+                      </div>
+                    ) : panel === "layer" ? (
                       <div>
                         <div className="flex gap-1.5 overflow-x-auto pb-2">
                           {([
@@ -3900,7 +4312,7 @@ ${all.join(", ")}`,
                             || (id === "moveEntity" && moveEntityMode);
                           return (
                             <button key={id} type="button" aria-pressed={active}
-                              onClick={() => { if (id !== "moveEntity") setMoveEntityMode(false); fn(); setDraftPts([]); }}
+                              onClick={() => { if (id !== "moveEntity") setMoveEntityMode(false); setSurveyTool(null); setInsertKind(null); fn(); setDraftPts([]); }}
                               className={`flex shrink-0 flex-col items-center gap-1 rounded-xl px-3 py-2.5 text-[11px] font-bold active:scale-95 ${active ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-white/10 text-white"}`}>
                               <Icon size={21} aria-hidden />{t3(label)}
                             </button>
@@ -3990,7 +4402,8 @@ ${all.join(", ")}`,
                   coords={`E ${fmt(picking?.e ?? view.cx, dec)} · N ${fmt(picking?.n ?? view.cy, dec)}`}
                   tool={moveEntityMode
                     ? t3(L("نقل عنصر", "Déplacer entité", "Move entity"))
-                    : drawKind ?? (measureMode !== "none" ? measureMode : panel ?? t3(L("تحديد/تحريك العرض", "Sélection/vue", "Select/pan")))}
+                    : surveyTool ? surveyToolLabel(surveyTool)
+                    : insertKind ?? drawKind ?? (measureMode !== "none" ? measureMode : panel ?? t3(L("تحديد/تحريك العرض", "Sélection/vue", "Select/pan")))}
                   document={`${space} · ${visibleCount}/${drawing.totalEntities}`}
                   progressPct={parsePct}
                   busy={busy}
@@ -4008,6 +4421,8 @@ ${all.join(", ")}`,
                     { key: "edit", icon: Move, label: L("تحرير", "Édition", "Edit") },
                     { key: "layer", icon: Layers, label: L("طبقة", "Calque", "Layer") },
                     { key: "measure", icon: Ruler, label: L("قياس", "Mesure", "Measure") },
+                    { key: "survey", icon: Calculator, label: L("حساب مساحي", "Calcul topo", "Survey") },
+                    { key: "insert", icon: Compass, label: L("إدراج", "Insérer", "Insert") },
                     { key: "dimension", icon: Baseline, label: L("أبعاد", "Cotation", "Dimension") },
                     { key: "color", icon: Palette, label: L("لون", "Couleur", "Color") },
                   ] as const).map(({ key, icon: Icon, label }) => (
@@ -4672,6 +5087,43 @@ ${all.join(", ")}`,
           okLabel={t3(L("تأكيد", "Confirmer", "Confirm"))}
           cancelLabel={t("إلغاء")}
         />
+      )}
+      {/* Hidden video feeding Picture-in-Picture where supported. */}
+      <video ref={pipVideoRef} muted playsInline className="hidden" aria-hidden />
+      {bubble && (
+        <div
+          role="button" tabIndex={0}
+          aria-label={t3(L("فقاعة المخطط — انقر لإعادة الفتح", "Bulle du plan — touchez pour rouvrir", "Drawing bubble — tap to reopen"))}
+          className="fixed z-[70] w-40 touch-none overflow-hidden rounded-2xl bg-black shadow-2xl ring-2 ring-[var(--accent)]"
+          style={{ left: bubble.x, top: bubble.y }}
+          onPointerDown={(e) => {
+            try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
+            bubbleDragRef.current = {
+              dx: e.clientX - bubble.x, dy: e.clientY - bubble.y, moved: false,
+            };
+          }}
+          onPointerMove={(e) => {
+            const drag = bubbleDragRef.current;
+            if (!drag) return;
+            const next = clampBubblePos(
+              e.clientX - drag.dx, e.clientY - drag.dy,
+              160, 140, window.innerWidth, window.innerHeight,
+            );
+            if (Math.hypot(next.x - bubble.x, next.y - bubble.y) > 4) drag.moved = true;
+            setBubble({ ...bubble, ...next });
+          }}
+          onPointerUp={() => {
+            const drag = bubbleDragRef.current;
+            bubbleDragRef.current = null;
+            if (drag && !drag.moved) setBubble(null);
+          }}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setBubble(null); }}
+        >
+          {bubble.img
+            ? <img src={bubble.img} alt="" className="block h-[104px] w-full object-cover" draggable={false} />
+            : <div className="flex h-[104px] items-center justify-center text-white"><PictureInPicture2 size={28} aria-hidden /></div>}
+          <p className="num truncate px-2 py-1 text-[11px] font-bold text-white">{fileName}</p>
+        </div>
       )}
     </div>
   );
