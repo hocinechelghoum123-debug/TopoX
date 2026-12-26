@@ -52,6 +52,63 @@ const QUALITY_LABEL: Record<SignalQuality, Tri> = {
   unknown: L("لا إشارة", "Aucun signal", "No signal"),
 };
 
+
+// Per-second tick isolated in tiny components: fix-age/staleness stay
+// honest without re-rendering the whole screen (map included) every
+// second while tracking — battery and smoothness on mid-range phones.
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [active]);
+  return now;
+}
+
+function StaleFixNote({ fix }: { fix: GpsFix }) {
+  const t3 = useTri();
+  const now = useNow(true);
+  if (!isStaleFix(fix, now)) return null;
+  const age = Math.round(fixAgeSeconds(fix, now));
+  return (
+    <span className="text-[var(--danger)]">
+      {" · "}{t3(L(
+        `آخر موقع قبل ${age} ثانية — قديم`,
+        `dernière position il y a ${age} s — ancienne`,
+        `last fix ${age}s ago — stale`,
+      ))}
+    </span>
+  );
+}
+
+function FixAgeReadout({ fix }: { fix: GpsFix }) {
+  const t3 = useTri();
+  const now = useNow(true);
+  return (
+    <Readout
+      label={t3(L("عمر الموقع", "Âge", "Fix age"))}
+      value={`${Math.round(fixAgeSeconds(fix, now))} s`}
+    />
+  );
+}
+
+function StaleCaptureAlert({ fix }: { fix: GpsFix }) {
+  const t3 = useTri();
+  const now = useNow(true);
+  if (!isStaleFix(fix, now)) return null;
+  return (
+    <p role="alert" className="rounded-xl bg-[var(--accent)]/18 px-3 py-2 text-sm font-bold ring-1 ring-[var(--accent)]/60">
+      {t3(L(
+        "الموقع قديم ولم يتجدد. انتظر موقعاً جديداً قبل الحفظ حتى لا تحفظ مكاناً غادرته.",
+        "La position est ancienne et ne se renouvelle pas. Attendez un nouveau fix avant d'enregistrer.",
+        "The fix is stale and not refreshing. Wait for a new fix before saving so you do not record a place you left.",
+      ))}
+    </p>
+  );
+}
+
 const TRACK_KEY = "topox-field-track-v1";
 const MAP_W = 720;
 const MAP_H = 520;
@@ -120,7 +177,6 @@ export function FieldSurveyScreen({
   const [status, setStatus] = useState<GpsStatus>("idle");
   const [fix, setFix] = useState<GpsFix | null>(null);
   const [samples, setSamples] = useState<GpsFix[]>([]);
-  const [now, setNow] = useState(() => Date.now());
   const watchRef = useRef<number | null>(null);
   const [useAverage, setUseAverage] = useState(true);
   const [zoneOverride, setZoneOverride] = useState("");
@@ -159,7 +215,6 @@ export function FieldSurveyScreen({
         if (!isValidFix(next)) return;
         setFix(next);
         setStatus("live");
-        setNow(Date.now());
         setSamples((prev) => [...prev.slice(-59), next]);
       },
       (err) => {
@@ -188,12 +243,6 @@ export function FieldSurveyScreen({
     }
   }, []);
 
-  // Tick once a second while tracking so fix age/staleness is honest.
-  useEffect(() => {
-    if (status !== "live" && status !== "searching") return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [status]);
 
   const averaged = useMemo(
     () => (samples.length >= 3 ? averageFixes(samples) : null),
@@ -466,15 +515,7 @@ export function FieldSurveyScreen({
           </div>
           <p role="status" className="text-sm font-semibold">
             {t3(statusText[status])}
-            {fix && status === "live" && isStaleFix(fix, now) && (
-              <span className="text-[var(--danger)]">
-                {" · "}{t3(L(
-                  `آخر موقع قبل ${Math.round(fixAgeSeconds(fix, now))} ثانية — قديم`,
-                  `dernière position il y a ${Math.round(fixAgeSeconds(fix, now))} s — ancienne`,
-                  `last fix ${Math.round(fixAgeSeconds(fix, now))}s ago — stale`,
-                ))}
-              </span>
-            )}
+            {fix && status === "live" && <StaleFixNote fix={fix} />}
           </p>
           <div className="flex flex-wrap gap-2">
             {status === "live" || status === "searching" ? (
@@ -548,10 +589,7 @@ export function FieldSurveyScreen({
                   value={`${fmt(fix.heading, 0)}°`}
                 />
               )}
-              <Readout
-                label={t3(L("عمر الموقع", "Âge", "Fix age"))}
-                value={`${Math.round(fixAgeSeconds(fix, now))} s`}
-              />
+              <FixAgeReadout fix={fix} />
             </div>
           ) : (
             <p data-hint className="text-sm text-[var(--dim)]">
@@ -630,15 +668,7 @@ export function FieldSurveyScreen({
                 ))}
               </p>
             )}
-            {captureFix && status === "live" && isStaleFix(captureFix, now) && (
-              <p role="alert" className="rounded-xl bg-[var(--accent)]/18 px-3 py-2 text-sm font-bold ring-1 ring-[var(--accent)]/60">
-                {t3(L(
-                  "الموقع قديم ولم يتجدد. انتظر موقعاً جديداً قبل الحفظ حتى لا تحفظ مكاناً غادرته.",
-                  "La position est ancienne et ne se renouvelle pas. Attendez un nouveau fix avant d'enregistrer.",
-                  "The fix is stale and not refreshing. Wait for a new fix before saving so you do not record a place you left.",
-                ))}
-              </p>
-            )}
+            {captureFix && status === "live" && <StaleCaptureAlert fix={captureFix} />}
             {captureFix && captureFix.accuracy > 25 && (
               <p role="alert" className="rounded-xl bg-[var(--accent)]/18 px-3 py-2 text-sm font-bold ring-1 ring-[var(--accent)]/60">
                 {t3(L(

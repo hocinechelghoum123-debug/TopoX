@@ -247,6 +247,9 @@ button, a, input, select, textarea, summary {
 :focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; }
 ::selection { background: var(--accent); color: var(--on-accent); }
 .card-premium { box-shadow: var(--shadow-card); }
+/* Long lists (projects/reports): skip layout/paint of off-screen
+   cards until scrolled near — smoother scroll on mid-range phones. */
+.cv-auto { content-visibility: auto; contain-intrinsic-size: auto 120px; }
 @media (hover: hover) {
   .card-premium:hover, .lift:hover { transform: translateY(-2px); box-shadow: var(--shadow-pop); }
 }

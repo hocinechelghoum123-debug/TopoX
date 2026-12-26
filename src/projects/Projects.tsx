@@ -55,7 +55,7 @@ export function ProjectCard({ project, state, onOpen }: { project: Project; stat
     <button
       type="button"
       onClick={onOpen}
-      className="card-premium lift block h-full w-full rounded-[var(--radius-lg)] bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)] active:scale-[0.99] sm:p-5"
+      className="card-premium lift cv-auto block h-full w-full rounded-[var(--radius-lg)] bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)] active:scale-[0.99] sm:p-5"
       aria-label={t(`فتح مشروع ${project.name}`)}
     >
       <span className="flex flex-wrap items-center gap-2">

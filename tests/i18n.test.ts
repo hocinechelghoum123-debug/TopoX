@@ -3,8 +3,18 @@
 // must translate fully in fr and en. User data is never translated.
 import { describe, expect, test } from "bun:test";
 import {
-  AR, DICTIONARIES, EN, FR, LANGUAGES, isLang, translate, translateKey,
+  LANGUAGES, isLang, registerDictionary, translate, translateKey,
 } from "../src/i18n-data";
+import { FR } from "../src/i18n-fr";
+import { EN } from "../src/i18n-en";
+
+// Dictionaries are lazy chunks in the app; register them here so
+// translate() behaves as it does after LangProvider loads them.
+registerDictionary("fr", FR);
+registerDictionary("en", EN);
+const AR: Record<string, string> = Object.fromEntries(
+  Object.keys(FR).map((key) => [key, key]),
+);
 import { fmtDA, formatDate } from "../src/lib";
 
 const ARABIC = /[\u0600-\u06FF]/;
@@ -34,7 +44,7 @@ describe("dictionary parity", () => {
     ]);
     expect(isLang("en")).toBe(true);
     expect(isLang("de")).toBe(false);
-    expect(Object.keys(DICTIONARIES).sort()).toEqual(["ar", "en", "fr"]);
+    expect(LANGUAGES.map((l) => l.code).sort()).toEqual(["ar", "en", "fr"]);
   });
 });
 
