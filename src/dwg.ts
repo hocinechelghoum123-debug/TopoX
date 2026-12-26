@@ -42,7 +42,7 @@
 // worker and reloads the embedded engine lazily. Ordinary files
 // keep the warm worker — recycling them would just repay the
 // engine-load cost for a small heap.
-import type { DxfDrawing } from "./dxf";
+import { parseDxfBytes, type DxfDrawing } from "./dxf";
 import {
   HUGE_DXF_BYTES, HugeParseError, parseDxfHuge,
 } from "./dxf/hugeParse";
@@ -76,6 +76,33 @@ export type DwgErrorCode =
  */
 export const MAX_CAD_FILE_BYTES = 100 * 1024 * 1024;
 export const LARGE_CAD_FILE_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Converted-DXF output cap. Input is capped at 100 MB, but expansion
+ * is unbounded in principle (observed: 26 MB DWG -> 221 MB DXF,
+ * ~8.5x). 512 MiB leaves >2x headroom over the largest real case
+ * seen while stopping a pathological/corrupt file from allocating
+ * gigabytes in the worker before the huge parser's caps can help.
+ * Above it the user gets the honest too-large message, never a
+ * silently killed page.
+ */
+export const MAX_DXF_OUTPUT_BYTES = 512 * 1024 * 1024;
+
+export function dxfOutputVerdict(bytes: number): "ok" | "too-large" {
+  return bytes > MAX_DXF_OUTPUT_BYTES ? "too-large" : "ok";
+}
+
+/**
+ * Above this size a DXF (picked directly or converted) is parsed in
+ * the worker with the full-fidelity parser instead of synchronously
+ * on the main thread. Benchmark (2026-12-26, desktop Bun): a dense
+ * 3.8 MB / 100k-line DXF takes ~1.6 s in parseDxfBytes — on a phone
+ * that is a multi-second frozen UI with no cancel. In the worker the
+ * same parse keeps zoom/pan/cancel alive, and a parser OOM kills
+ * only the worker, not the page. Above HUGE_DXF_BYTES the streaming
+ * huge parser is used instead (memory caps over fidelity).
+ */
+export const WORKER_PARSE_BYTES = 2 * 1024 * 1024;
 
 export function cadFileSizeVerdict(
   bytes: number,
@@ -183,26 +210,43 @@ export interface DwgConversion {
   via: "worker" | "main";
 }
 
-function looksLikeDxf(bytes: Uint8Array): boolean {
-  const decoder = new TextDecoder("utf-8", { fatal: false });
-  const head = decoder.decode(bytes.subarray(0, 4096));
-  if (!head.includes("SECTION")) return false;
-  // Search for ENTITIES in chunks so a 100+ MB output is never decoded
-  // into one giant string just to validate it.
-  const CHUNK = 1024 * 1024;
-  let tail = "";
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    const text = tail + decoder.decode(bytes.subarray(i, i + CHUNK));
-    if (text.includes("ENTITIES")) return true;
-    tail = text.slice(-16);
+const SECTION_BYTES = [83, 69, 67, 84, 73, 79, 78]; // "SECTION"
+const ENTITIES_BYTES = [69, 78, 84, 73, 84, 73, 69, 83]; // "ENTITIES"
+
+function containsBytes(
+  bytes: Uint8Array, pattern: number[], limit = bytes.length,
+): boolean {
+  const first = pattern[0] as number;
+  const end = Math.min(limit, bytes.length) - pattern.length;
+  outer: for (let i = 0; i <= end; i++) {
+    if (bytes[i] !== first) continue;
+    for (let j = 1; j < pattern.length; j++) {
+      if (bytes[i + j] !== pattern[j]) continue outer;
+    }
+    return true;
   }
   return false;
+}
+
+/**
+ * Cheap output sanity check: SECTION near the head and an ENTITIES
+ * section somewhere. Pure byte search — the previous version decoded
+ * the whole output in 1 MB TextDecoder chunks just to validate it,
+ * which for a 24 MB result allocated ~24 MB of strings on the main
+ * thread before parsing even started.
+ */
+export function looksLikeDxf(bytes: Uint8Array): boolean {
+  if (!containsBytes(bytes, SECTION_BYTES, 4096)) return false;
+  return containsBytes(bytes, ENTITIES_BYTES);
 }
 
 function finishConversion(
   out: Uint8Array | null, tag: string, via: "worker" | "main",
 ): DwgConversion {
   if (!out || out.length === 0) throw new DwgError("corrupt", tag);
+  if (dxfOutputVerdict(out.length) === "too-large") {
+    throw new DwgError("too-large", tag);
+  }
   if (!looksLikeDxf(out)) throw new DwgError("invalid-output", tag);
   return { dxfBytes: out, versionTag: tag, versionLabel: dwgVersionLabel(tag), via };
 }
@@ -622,7 +666,7 @@ function convertInWorker(
   session: WorkerSession,
   buffer: ArrayBuffer,
   tag: string,
-  parseHuge: boolean,
+  parseInWorker: boolean,
   onStage: ((stage: CadStage, dxfSize?: number) => void) | undefined,
   onParseProgress: ((pct: number) => void) | undefined,
   log: DwgLog,
@@ -638,7 +682,9 @@ function convertInWorker(
     session,
     {
       type: "convert", buffer,
-      parseHuge, hugeThreshold: HUGE_DXF_BYTES,
+      parseInWorker, hugeThreshold: HUGE_DXF_BYTES,
+      workerParseThreshold: WORKER_PARSE_BYTES,
+      maxOutputBytes: MAX_DXF_OUTPUT_BYTES,
     },
     [buffer],
     {
@@ -861,12 +907,34 @@ export async function convertDwgAndOpen(
   }
 
   const out = await convertOnMain(buffer, tag, onStage, log);
-  if (out.length <= HUGE_DXF_BYTES) {
+  if (out.length <= WORKER_PARSE_BYTES) {
     return {
       ...base, drawing: null, dxfBytes: out, dxfBlob: null,
       dxfSize: out.length,
       workerHeldDxf: false, parseError: null, via: "main",
     };
+  }
+  if (out.length <= HUGE_DXF_BYTES) {
+    // Worker unavailable: full-fidelity parse here (screen may pause,
+    // already warned) rather than handing bytes back for a second
+    // synchronous parse in the screen.
+    onStage?.("parsing", out.length);
+    try {
+      const drawing = parseDxfBytes(out);
+      return {
+        ...base, drawing, dxfBytes: out, dxfBlob: null,
+        dxfSize: out.length,
+        workerHeldDxf: false, parseError: null, via: "main",
+      };
+    } catch (e) {
+      const code = e instanceof Error && e.message === "binary"
+        ? "binary" as const : "invalid" as const;
+      return {
+        ...base, drawing: null, dxfBytes: out, dxfBlob: null,
+        dxfSize: out.length,
+        workerHeldDxf: false, parseError: code, via: "main",
+      };
+    }
   }
   onStage?.("parsing", out.length);
   log(`parse(main): huge DXF ${formatMb(out.length)} MB — chunked streaming parse on main thread (worker unavailable)`);
@@ -895,12 +963,15 @@ export async function convertDwgAndOpen(
 }
 
 /**
- * Parse a huge DXF file (picked directly, not converted) in the
- * worker with progress + cancel; chunked main-thread fallback when
- * workers are blocked. The buffer is transferred (zero-copy) when the
- * worker path is taken.
+ * Parse a DXF file (picked directly, not converted) in the worker:
+ * full-fidelity parser above WORKER_PARSE_BYTES, streaming huge
+ * parser above HUGE_DXF_BYTES (progress % + cancel either way —
+ * cancel terminates the worker). Main-thread fallback when workers
+ * are blocked: chunked huge parse, or the full parser with the
+ * screen-pause already warned about. The buffer is transferred
+ * (zero-copy) when the worker path is taken.
  */
-export async function parseHugeDxfFile(
+export async function parseDxfFileInWorker(
   buffer: ArrayBuffer,
   options: DwgConvertOptions = {},
 ): Promise<{ drawing: DxfDrawing; via: "worker" | "main" }> {
@@ -914,7 +985,10 @@ export async function parseHugeDxfFile(
     log(`parse(worker): sending DXF ${formatMb(buffer.byteLength)} MB to worker…`);
     const result = await runWorkerOp(
       session,
-      { type: "parse-dxf", buffer },
+      {
+        type: "parse-dxf", buffer,
+        mode: buffer.byteLength > HUGE_DXF_BYTES ? "huge" : "full",
+      },
       [buffer],
       {
         budgetMs, timeoutCode: "parse-timeout",
@@ -930,6 +1004,16 @@ export async function parseHugeDxfFile(
     }
     throw new HugeParseError("invalid");
   }
+  if (buffer.byteLength <= HUGE_DXF_BYTES) {
+    log("parse(main): worker unavailable — full-fidelity parse on main thread (screen may pause)");
+    try {
+      return { drawing: parseDxfBytes(new Uint8Array(buffer)), via: "main" };
+    } catch (e) {
+      throw new HugeParseError(
+        e instanceof Error && e.message === "binary" ? "binary" : "invalid",
+      );
+    }
+  }
   log("parse(main): worker unavailable — chunked streaming parse on main thread");
   const drawing = await parseDxfHuge(new Uint8Array(buffer), {
     onProgress: options.onParseProgress,
@@ -938,3 +1022,6 @@ export async function parseHugeDxfFile(
   });
   return { drawing, via: "main" };
 }
+
+/** Back-compat alias (huge DXF entry point). */
+export const parseHugeDxfFile = parseDxfFileInWorker;

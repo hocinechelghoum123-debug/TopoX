@@ -21,6 +21,7 @@
 // grown WASM heap. Only if Blob creation itself fails are the bytes
 // held here for download, and then the worker is kept alive until
 // they are fetched or cleared.
+import { parseDxfBytes } from "./dxf";
 import { HUGE_DXF_BYTES, parseDxfHugeCore } from "./dxf/hugeParse";
 import { loadLibreDwg, type LibreDwgLike } from "./dwgEngine";
 
@@ -55,25 +56,34 @@ function load(): Promise<LibreDwgLike> {
 
 function parseErrorCode(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
-  if (msg === "dxf-binary") return "binary";
-  if (msg === "dxf-invalid") return "invalid";
-  if (msg === "dxf-cancelled") return "cancelled";
+  if (msg === "dxf-binary" || msg === "binary") return "binary";
+  if (msg === "dxf-invalid" || msg === "invalid") return "invalid";
+  if (msg === "dxf-cancelled" || msg === "cancelled") return "cancelled";
   return "invalid";
 }
 
-async function parseHugeInWorker(
+async function parseInWorker(
   bytes: Uint8Array, keepForDownload: boolean,
+  mode: "huge" | "full" = "huge",
 ): Promise<void> {
   const sizeMb = Math.round(bytes.length / 104857.6) / 10;
-  log(`parse(worker): streaming parse of ${sizeMb} MB DXF inside worker…`);
+  log(`parse(worker): ${mode === "huge" ? "streaming" : "full-fidelity"} parse of ${sizeMb} MB DXF inside worker…`);
   scope.postMessage({ type: "stage", stage: "parsing", dxfSize: bytes.length });
   let drawing: Awaited<ReturnType<typeof parseDxfHugeCore>> | null = null;
   let parseErr: unknown = null;
   try {
-    drawing = await parseDxfHugeCore(bytes, {
-      onProgress: (pct: number) =>
-        scope.postMessage({ type: "parse-progress", pct }),
-    });
+    // "full" keeps every fidelity feature of the main-thread parser
+    // (blocks, dimensions, hatches) but off the UI thread: a dense
+    // 3.8 MB DXF measured ~1.6 s synchronously on desktop, a frozen
+    // phone UI with no cancel. No % progress exists inside the
+    // synchronous full parser — the UI shows elapsed + cancel
+    // (terminate), never a fabricated percentage.
+    drawing = mode === "full"
+      ? parseDxfBytes(bytes)
+      : await parseDxfHugeCore(bytes, {
+        onProgress: (pct: number) =>
+          scope.postMessage({ type: "parse-progress", pct }),
+      });
     log(`parse(worker): done — entities=${drawing.totalEntities}`
       + ` rendered=${drawing.entities.length}`
       + ` points=${drawing.totalPoints ?? drawing.collectedPoints.length}`
@@ -130,8 +140,9 @@ async function parseHugeInWorker(
 
 scope.onmessage = async (e: MessageEvent) => {
   const data = (e.data ?? {}) as {
-    type?: string; buffer?: ArrayBuffer; parseHuge?: boolean;
-    hugeThreshold?: number;
+    type?: string; buffer?: ArrayBuffer; parseInWorker?: boolean;
+    hugeThreshold?: number; workerParseThreshold?: number;
+    maxOutputBytes?: number; mode?: string;
   };
   // First DWG open only: the reader no longer preloads the engine
   // on mount, so this arrives when a DWG is actually opened (the
@@ -149,7 +160,10 @@ scope.onmessage = async (e: MessageEvent) => {
     return;
   }
   if (data.type === "parse-dxf" && data.buffer) {
-    await parseHugeInWorker(new Uint8Array(data.buffer), false);
+    await parseInWorker(
+      new Uint8Array(data.buffer), false,
+      data.mode === "full" ? "full" : "huge",
+    );
     return;
   }
   if (data.type === "download-dxf") {
@@ -187,15 +201,26 @@ scope.onmessage = async (e: MessageEvent) => {
         return;
       }
       const bytes = out instanceof Uint8Array ? out : new Uint8Array(out);
+      // Output cap (see MAX_DXF_OUTPUT_BYTES in dwg.ts): expansion
+      // from a capped 100 MB input is otherwise unbounded, and the
+      // huge parser's caps only help after these bytes exist.
+      if (data.maxOutputBytes && bytes.length > data.maxOutputBytes) {
+        log(`convert(worker): DXF ${Math.round(bytes.length / 104857.6) / 10} MB exceeds output cap — refusing`);
+        scope.postMessage({ type: "error", code: "too-large", stage });
+        return;
+      }
       const threshold = data.hugeThreshold ?? HUGE_DXF_BYTES;
-      if (data.parseHuge && bytes.length > threshold) {
-        // Never transfer a huge DXF to the main thread as bytes (iOS
-        // kills the page parsing it there): parse here, then hand
-        // back a Blob handle so the main thread can recycle this
-        // worker and release the WASM heap (see parseHugeInWorker).
+      const workerParseThreshold = data.workerParseThreshold ?? threshold;
+      if (data.parseInWorker && bytes.length > workerParseThreshold) {
+        // Never parse a multi-MB DXF on the main thread (frozen UI,
+        // iOS page kill at 221 MB): parse here — full-fidelity up to
+        // the huge threshold, streaming above it — then hand back a
+        // Blob handle so the main thread can recycle this worker
+        // after a huge conversion (see parseInWorker).
+        const mode = bytes.length > threshold ? "huge" : "full";
         log(`convert(worker): DXF ${Math.round(bytes.length / 104857.6) / 10}`
-          + " MB — huge, parsing in worker, DXF returns as Blob handle");
-        await parseHugeInWorker(bytes, true);
+          + ` MB — ${mode} parse in worker, DXF returns as Blob handle`);
+        await parseInWorker(bytes, true, mode);
         return;
       }
       lastDxf = null;

@@ -30,10 +30,10 @@ import {
   type DxfDrawing, type DxfEntity,
 } from "../dxf";
 import {
-  DwgError, HUGE_DXF_BYTES, MAX_CAD_FILE_BYTES, cadFileSizeVerdict,
-  cancelCadWorkerWork, clearWorkerDxf, convertDwgAndOpen,
-  detectDwgVersion, downloadWorkerDxf, dwgVersionLabel, formatMb,
-  parseHugeDxfFile, type CadStage,
+  DwgError, HUGE_DXF_BYTES, MAX_CAD_FILE_BYTES, WORKER_PARSE_BYTES,
+  cadFileSizeVerdict, cancelCadWorkerWork, clearWorkerDxf,
+  convertDwgAndOpen, detectDwgVersion, downloadWorkerDxf,
+  dwgVersionLabel, formatMb, parseDxfFileInWorker, type CadStage,
 } from "../dwg";
 import { HugeParseError } from "./hugeParse";
 import {
@@ -731,22 +731,24 @@ export function DxfScreen({
     await new Promise((resolve) => setTimeout(resolve, 30));
     try {
       let parsed: DxfDrawing;
-      if (bytes.length > HUGE_DXF_BYTES) {
-        // Huge DXF: streaming parse in the worker (progress + cancel),
-        // never a giant string / object graph on the main thread.
-        log(`parse: huge DXF ${formatMb(bytes.length)} MB — worker streaming parse`);
-        setParsePct(0);
+      if (bytes.length > WORKER_PARSE_BYTES) {
+        // Multi-MB DXF: parse in the worker (full-fidelity, or
+        // streaming above the huge threshold) with cancel — never a
+        // multi-second synchronous freeze on the main thread.
+        const huge = bytes.length > HUGE_DXF_BYTES;
+        log(`parse: DXF ${formatMb(bytes.length)} MB — worker ${huge ? "streaming" : "full-fidelity"} parse`);
+        setParsePct(huge ? 0 : null);
         const buffer = bytes.byteOffset === 0
           && bytes.byteLength === bytes.buffer.byteLength
           ? bytes.buffer as ArrayBuffer
           : bytes.slice().buffer as ArrayBuffer;
-        const result = await parseHugeDxfFile(buffer, {
+        const result = await parseDxfFileInWorker(buffer, {
           log,
           onParseProgress: (pct) => setParsePct(pct),
           isCancelled: () => cancelRef.current,
         });
         parsed = result.drawing;
-        log(`parse: huge DXF opened via ${result.via === "worker" ? "worker" : "main (chunked)"}`);
+        log(`parse: DXF opened via ${result.via}`);
       } else {
         parsed = parseDxfBytes(bytes);
       }
@@ -2265,13 +2267,24 @@ ${all.join(", ")}`,
             <p className="num mt-4 max-w-full truncate text-lg font-black">
               {converting?.name ?? parsingInfo?.name ?? fileName}
             </p>
-            <p className="num mt-1 text-3xl font-black text-[var(--accent)]" role="status">
-              {parsePct !== null ? `${parsePct}%` : `${Math.min(95, elapsedSec * 7)}%`}
-            </p>
-            <div className="mt-3 h-2.5 w-full max-w-xs overflow-hidden rounded-full bg-white/20">
-              <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300"
-                style={{ width: `${parsePct !== null ? parsePct : Math.min(95, elapsedSec * 7)}%` }} />
-            </div>
+            {parsePct !== null ? (
+              <>
+                <p className="num mt-1 text-3xl font-black text-[var(--accent)]" role="status">
+                  {`${parsePct}%`}
+                </p>
+                <div className="mt-3 h-2.5 w-full max-w-xs overflow-hidden rounded-full bg-white/20">
+                  <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300"
+                    style={{ width: `${parsePct}%` }} />
+                </div>
+              </>
+            ) : (
+              // Conversion / full parse expose no real % from the
+              // engine binding: indeterminate bar + elapsed seconds,
+              // never a fabricated percentage.
+              <div className="mt-3 h-2.5 w-full max-w-xs overflow-hidden rounded-full bg-white/20" role="status">
+                <div className="progress-slide h-full w-1/3 rounded-full bg-[var(--accent)]" aria-hidden />
+              </div>
+            )}
             <p className="num mt-2 text-sm text-white/70">{tk("الوقت المنقضي: {s} ث", { s: elapsedSec })}</p>
             <button type="button" onClick={cancelWork}
               className="mt-5 flex h-12 items-center gap-2 rounded-full bg-[#dc2626] px-6 font-black text-white active:scale-95">

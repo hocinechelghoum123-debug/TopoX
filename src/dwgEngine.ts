@@ -108,25 +108,27 @@ async function embeddedWasm(): Promise<ArrayBuffer> {
   if (typeof base64 !== "string" || base64.length === 0) {
     throw new Error("embedded wasm data is empty");
   }
-  // Decode in chunks: one atob() over 2.7 MB is fine, but building the
-  // byte array chunk-wise avoids a second giant intermediate string.
-  const CHUNK = 65_536; // multiple of 4, so chunk boundaries stay valid
-  const parts: Uint8Array[] = [];
-  let total = 0;
-  for (let i = 0; i < base64.length; i += CHUNK) {
-    const binary = atob(base64.slice(i, i + CHUNK));
-    const part = new Uint8Array(binary.length);
-    for (let j = 0; j < binary.length; j++) {
-      part[j] = binary.charCodeAt(j);
+  // Decode: Uint8Array.fromBase64 (Safari 18.2+, Chrome 140+) does
+  // this natively with no intermediate binary string; older browsers
+  // fall back to chunked atob into one preallocated array (the old
+  // parts-then-copy path held the gzipped bytes twice).
+  const fromBase64 = (Uint8Array as unknown as {
+    fromBase64?: (s: string) => Uint8Array;
+  }).fromBase64;
+  let gzipped: Uint8Array;
+  if (fromBase64) {
+    gzipped = fromBase64(base64);
+  } else {
+    const CHUNK = 65_536; // multiple of 4, so chunk boundaries stay valid
+    gzipped = new Uint8Array(Math.ceil(base64.length / 4) * 3);
+    let offset = 0;
+    for (let i = 0; i < base64.length; i += CHUNK) {
+      const binary = atob(base64.slice(i, i + CHUNK));
+      for (let j = 0; j < binary.length; j++) {
+        gzipped[offset++] = binary.charCodeAt(j);
+      }
     }
-    parts.push(part);
-    total += part.length;
-  }
-  const gzipped = new Uint8Array(total);
-  let offset = 0;
-  for (const part of parts) {
-    gzipped.set(part, offset);
-    offset += part.length;
+    gzipped = gzipped.subarray(0, offset);
   }
   const Decomp = (globalThis as { DecompressionStream?: typeof DecompressionStream })
     .DecompressionStream;
@@ -204,6 +206,12 @@ export async function loadLibreDwg(
       controller.abort();
       lastError = e;
       log(`engine(${where}): ${source.label} failed — ${errText(e)}`);
+      // A timeout does not cancel the underlying load/instantiate:
+      // trying the next source would run a second engine load (and
+      // potentially a second 1 GiB-initial-memory wasm instance)
+      // concurrently with the first. Fail honestly instead; the
+      // caller drops the worker / retries from a clean state.
+      if (e instanceof Error && e.message.includes("timed out")) throw e;
     } finally {
       clearTimeout(abortTimer);
     }
