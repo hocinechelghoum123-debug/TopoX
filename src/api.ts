@@ -710,34 +710,6 @@ export const api = {
     return { id };
   },
 
-  // ---------- sketches ----------
-  async saveSketch(args: { id: number | null; name: string; strokesJson: string }) {
-    const db = store();
-    const name = required(args.name, "اسم الكروكي مطلوب");
-    let id = args.id ?? 0;
-    if (args.id) {
-      const row = db.sketches.find((sk) => sk.id === args.id);
-      if (row) Object.assign(row, {
-        name, strokesJson: args.strokesJson, updatedAt: nowIso(),
-      });
-    } else {
-      id = nextId(db, "sketches");
-      db.sketches.push({
-        id, name, strokesJson: args.strokesJson, isExample: false,
-        createdAt: nowIso(), updatedAt: nowIso(),
-      });
-    }
-    saveStore();
-    return { id };
-  },
-
-  async deleteSketch(args: { id: number }) {
-    const db = store();
-    db.sketches = db.sketches.filter((sk) => sk.id !== args.id);
-    saveStore();
-    return { ok: true as const };
-  },
-
   // ---------- clients & attachments ----------
   async saveClient(args: {
     id: number | null; name: string; phone: string; email: string;

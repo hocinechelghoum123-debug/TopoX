@@ -16,10 +16,9 @@ export function SearchScreen({ state, go }: { state: State; go: (r: Route) => vo
   const equipment = state.equipment.filter((e) => match(e.name) || match(e.model) || match(e.serial));
   const library = state.library.filter((l) => !l.deletedAt && match(l.name));
   const calcs = state.calculations.filter((c) => match(c.title));
-  const sketches = state.sketches.filter((s) => match(s.name));
   const clients = state.clients.filter((c) =>
     match(c.name) || match(c.company) || match(c.phone) || match(c.email));
-  const total = projects.length + clients.length + notes.length + tasks.length + equipment.length + library.length + calcs.length + sketches.length;
+  const total = projects.length + clients.length + notes.length + tasks.length + equipment.length + library.length + calcs.length;
 
   const group = (title: string, children: ReactNode, count: number) =>
     count > 0 ? (
@@ -77,9 +76,6 @@ export function SearchScreen({ state, go }: { state: State; go: (r: Route) => vo
         {group(t("التقارير"), calcs.map((c) =>
           row(`c${c.id}`, c.title, formatDateTime(lang, c.createdAt), { kind: "report", id: c.id }),
         ), calcs.length)}
-        {group(t("الكروكيات"), sketches.map((s) =>
-          row(`s${s.id}`, s.name, formatDateTime(lang, s.updatedAt), { kind: "sketch", id: s.id }),
-        ), sketches.length)}
       </div>
     </div>
   );

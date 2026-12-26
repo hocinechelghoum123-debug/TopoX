@@ -37,7 +37,6 @@ export const FIELDS = {
   },
   saveQuantityItem: { name: f(160, true), unit: f(20, true) },
   saveSiteNote: { title: f(160, true), body: f(20000) },
-  saveSketch: { name: f(160, true) },
   saveTask: { title: f(200, true) },
 };
 

@@ -558,7 +558,7 @@ export function SettingsScreen({
         <div className="space-y-4">
           <Toggle
             label={t("إظهار الزر العائم")}
-            hint={t("زر سريع فوق الشاشة: مشروع جديد، حاسبة، DXF، رسم سريع.")}
+            hint={t("زر سريع فوق الشاشة: مشروع جديد، حاسبة، DXF.")}
             checked={prefs.floatingEnabled}
             onChange={(v) => update({ floatingEnabled: v })}
           />

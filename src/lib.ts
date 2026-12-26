@@ -20,7 +20,6 @@ export type Job = State["jobs"][number];
 export type QuantityItem = State["quantityItems"][number];
 export type Equipment = State["equipment"][number];
 export type LibraryItem = State["library"][number];
-export type Sketch = State["sketches"][number];
 export type Benchmark = State["benchmarks"][number];
 export type SiteNote = State["siteNotes"][number];
 export type AngleUnit = State["settings"]["angleUnit"];

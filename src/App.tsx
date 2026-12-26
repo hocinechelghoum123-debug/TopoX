@@ -7,7 +7,7 @@
 import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
-  ChartColumn, FileText, FolderOpen, Layers, PenLine, Search,
+  ChartColumn, FileText, FolderOpen, Layers, Search,
 } from "lucide-react";
 import { api } from "./api";
 import { LangProvider, isLang, translate, useT, type Lang } from "./i18n";
@@ -69,8 +69,6 @@ const ClientsScreen = lazy(() =>
   import("./clients/Clients").then((m) => ({ default: m.ClientsScreen })));
 const ClientDetail = lazy(() =>
   import("./clients/Clients").then((m) => ({ default: m.ClientDetail })));
-const SketchScreen = lazy(() =>
-  import("./Sketch").then((m) => ({ default: m.SketchScreen })));
 const SubscriptionScreen = lazy(() =>
   import("./Subscription").then((m) => ({ default: m.SubscriptionScreen })));
 const FieldSurveyScreen = lazy(() =>
@@ -271,9 +269,8 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
     setRoute(r);
     window.scrollTo({ top: 0 });
   };
-  const tab: "home" | "library" | "sketch" | "dxf" | "reports" | "search" =
+  const tab: "home" | "library" | "dxf" | "reports" | "search" =
     route.kind === "library" || route.kind === "planfiles" ? "library"
-    : route.kind === "sketch" || route.kind === "sketches" ? "sketch"
     : route.kind === "dxf" ? "dxf"
     : route.kind === "reports" || route.kind === "report" ? "reports"
     : route.kind === "search" ? "search"
@@ -349,27 +346,6 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
             onBack={() => go({ kind: "home" })}
           />
         )}
-        {route.kind === "sketch" && (
-          <div className="pt-2">
-            <SketchScreen
-              key={`${route.id ?? "new"}-${route.nonce ?? 0}`}
-              sketches={state.sketches}
-              initial={state.sketches.find((sk) => sk.id === route.id) ?? null}
-              onBack={() => go({ kind: "home" })}
-            />
-          </div>
-        )}
-        {route.kind === "sketches" && (
-          <div className="pt-2">
-            <SketchScreen
-              key="all-sketches"
-              sketches={state.sketches}
-              initial={null}
-              initialView="list"
-              onBack={() => go({ kind: "home" })}
-            />
-          </div>
-        )}
         {route.kind === "reports" && (
           <ReportsScreen
             state={state}
@@ -433,7 +409,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
       {route.kind !== "subscription" && !dxfFull && <PreviewBar state={state} />}
       {/* No floating «+» on the DXF/DWG screen: it covered the export
           card (user screenshot). The bottom DWG tab already leads here. */}
-      {prefs.floatingEnabled && route.kind !== "subscription" && route.kind !== "sketch" && route.kind !== "sketches" && route.kind !== "dxf" && (
+      {prefs.floatingEnabled && route.kind !== "subscription" && route.kind !== "dxf" && (
         <FloatingButton prefs={prefs} go={go} />
       )}
       {/* No main services bar inside the DWG reader (Hocine's request):
@@ -446,20 +422,20 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
   );
 }
 
-// Short visible labels so all six tabs fit a narrow phone (360px)
+// Short visible labels so all five tabs fit a narrow phone (360px)
 // without clipping; aria-labels keep the full names via t(). "DWG"
 // stays "DWG" in every language, as surveyors write it.
 const NAV_SHORT: Record<Lang, Record<string, string>> = {
   ar: {
-    home: "المشاريع", library: "المكتبة", sketch: "رسم",
+    home: "المشاريع", library: "المكتبة",
     dxf: "DWG", reports: "تقارير", search: "بحث",
   },
   fr: {
-    home: "Projets", library: "Biblio.", sketch: "Croquis",
+    home: "Projets", library: "Biblio.",
     dxf: "DWG", reports: "Rapports", search: "Chercher",
   },
   en: {
-    home: "Projects", library: "Library", sketch: "Sketch",
+    home: "Projects", library: "Library",
     dxf: "DWG", reports: "Reports", search: "Search",
   },
 };
@@ -499,10 +475,6 @@ function BottomNav({ tab, go }: { tab: string; go: (r: Route) => void }) {
       <div className="flex items-stretch gap-0.5">
         {item("home", t("المشاريع"), <FolderOpen size={22} aria-hidden />, { kind: "home" })}
         {item("library", t("المكتبة"), <ChartColumn size={22} aria-hidden />, { kind: "library" })}
-        {/* Hocine's request: «رسم» opens the DWG workspace directly,
-            no sketch menu. Quick sketch stays in the floating
-            quick-actions button and the home continue card. */}
-        {item("sketch", t("قراءة DXF / DWG"), <PenLine size={22} aria-hidden />, { kind: "dxf" }, false)}
         {item("dxf", t("قراءة DXF / DWG"), <Layers size={22} aria-hidden />, { kind: "dxf" })}
         {item("reports", t("التقارير"), <FileText size={22} aria-hidden />, { kind: "reports" })}
         {item("search", t("بحث"), <Search size={22} aria-hidden />, { kind: "search" })}

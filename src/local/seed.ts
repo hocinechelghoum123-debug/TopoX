@@ -149,14 +149,7 @@ export function seedStore(): Store {
       { id: 1, name: "مثال: مخطط طبوغرافي تدريبي", folder: "examples", kind: "PDF", link: "", sizeLabel: "", blobKey: null, mimeType: null, sizeBytes: null, notesJson: null, isExample: true, deletedAt: null, createdAt: now },
       { id: 2, name: "مثال: نقاط P1–P4", folder: "points", kind: "TXT", link: "", sizeLabel: "", blobKey: null, mimeType: null, sizeBytes: null, notesJson: null, isExample: true, deletedAt: null, createdAt: now },
     ],
-    sketches: [{
-      id: 1, name: "كروكي تدريبي — حدود القطعة",
-      strokesJson: JSON.stringify([
-        { color: "#0F2A43", width: 3, points: [[60, 60], [300, 60], [300, 220], [60, 220], [60, 60]] },
-        { color: "#F59E0B", width: 3, points: [[60, 220], [300, 60]] },
-      ]),
-      isExample: true, createdAt: now, updatedAt: now,
-    }],
+    sketches: [],
     benchmarks: [],
     siteNotes: [],
     expenses: [],
@@ -173,7 +166,7 @@ export function seedStore(): Store {
       projects: 2, clients: 1, attachments: 1, projectEvents: 1,
       points: 5, notes: 2, tasks: 3, calculations: calculations.length + 1,
       jobs: 2, quantityItems: 3, equipment: 5, library: 3,
-      sketches: 2, benchmarks: 1, siteNotes: 1, expenses: 1,
+      sketches: 1, benchmarks: 1, siteNotes: 1, expenses: 1,
     },
   };
 }

@@ -4,7 +4,6 @@ const FR_BASE: Record<string, string> = {
   "التنقل الرئيسي": "Navigation principale",
   "المشاريع": "Projets",
   "المكتبة": "Bibliothèque",
-  "رسم سريع": "Croquis rapide",
   "التقارير": "Rapports",
   "بحث": "Recherche",
   "الإعدادات": "Paramètres",
@@ -42,8 +41,7 @@ const FR_BASE: Record<string, string> = {
     "Notes de terrain et tâches quotidiennes liées à vos projets.",
   "بنود × أسعار بالدينار مع المجاميع، وجرد الأجهزة مع تنبيه مواعيد المعايرة.":
     "Articles × prix en dinars avec totaux, et inventaire des équipements avec alertes d'étalonnage.",
-  "ملفاتك ومجلداتك، وكروكي سريع باللمس من زر الإجراءات السريعة.":
-    "Vos fichiers et dossiers, et un croquis rapide au doigt depuis le bouton d'actions rapides.",
+  "ملفاتك ومجلداتك في مكان واحد.": "Vos fichiers et dossiers, au même endroit.",
   "فهمت، شكراً": "Compris, merci",
   "يوم متبقٍ": "jour restant",
   "انتهت التجربة": "Essai terminé",
@@ -331,7 +329,6 @@ const FR_BASE: Record<string, string> = {
   "منجزة": "Terminée",
   "مفتوحة": "Ouverte",
   "تستحق": "échéance",
-  "الكروكيات": "Croquis",
   "فتح": "Ouvrir",
 
   // Settings
@@ -348,8 +345,6 @@ const FR_BASE: Record<string, string> = {
   "تم حفظ الإعدادات.": "Paramètres enregistrés.",
   "تعذّر حفظ الإعدادات، حاول مرة أخرى.": "Échec de l'enregistrement des paramètres, réessayez.",
   "النسخ الاحتياطي": "Sauvegarde",
-  "نزّل كل بياناتك في ملف JSON واحد: المشاريع والنقاط والملاحظات والمهام والحسابات والكميات والمعدات والمكتبة والكروكيات.":
-    "Téléchargez toutes vos données dans un seul fichier JSON : projets, points, notes, tâches, calculs, quantités, équipements, bibliothèque et croquis.",
   "تنزيل نسخة احتياطية JSON": "Télécharger la sauvegarde JSON",
   "النقاط": "Points",
   "التقارير المحفوظة": "Rapports enregistrés",
@@ -358,8 +353,6 @@ const FR_BASE: Record<string, string> = {
   "تطبيقك الخاص للعمل الطبوغرافي الميداني.": "Votre application de topographie de terrain.",
   "المشاريع والنقاط، حقيبة المساح (مسافة واتجاه، مساحة، ميل، ميزانية HI، زوايا)،":
     "Projets et points, calculs topographiques (distance et gisement, surface, pente, nivellement HI, angles),",
-  "الكميات بالدينار، المعدات والمعايرة، المكتبة، والرسم السريع.":
-    "quantités en dinars, équipements et étalonnage, bibliothèque et croquis rapide.",
   "العناصر المعلّمة «مثال تدريبي» للتجربة فقط — احذفها متى شئت ولن تعود.":
     "Les éléments marqués « Exemple » servent à essayer — supprimez-les quand vous voulez, ils ne reviendront pas.",
 
@@ -457,40 +450,6 @@ const FR_BASE: Record<string, string> = {
   "تحويل زاوية —": "Conversion d'angle —",
   "وحدة عرض الزوايا الافتراضية تُغيَّر من الإعدادات.": "L'unité d'angle par défaut se change dans les paramètres.",
 
-  // Sketch
-  "معاينة الكروكي": "Aperçu du croquis",
-  "كروكي ميداني — Croquis": "Croquis de terrain",
-  "متابعة كروكي": "Reprendre le croquis",
-  "لوحة الرسم — ارسم بإصبعك أو القلم": "Zone de dessin — dessinez au doigt ou au stylet",
-  "اللون:": "Couleur :",
-  "لون القلم": "Couleur du crayon",
-  "السمك:": "Épaisseur :",
-  "سمك القلم": "Épaisseur du crayon",
-  "رفيع": "Fin",
-  "متوسط": "Moyen",
-  "سميك": "Épais",
-  "تراجع": "Annuler le trait",
-  "مسح الكل": "Tout effacer",
-  "اسم الكروكي": "Nom du croquis",
-  "مثال: حدود القطعة — الجهة الشمالية": "Ex. : limites de la parcelle — côté nord",
-  "اكتب اسماً للكروكي قبل الحفظ، مثل: حدود القطعة الشمالية.":
-    "Donnez un nom au croquis avant de l'enregistrer, ex. : limites nord de la parcelle.",
-  "حفظ الكروكي": "Enregistrer le croquis",
-  "تم حفظ الكروكي.": "Croquis enregistré.",
-  "ارسم شيئاً على اللوحة أولاً، ثم احفظه باسم.": "Dessinez d'abord sur la zone, puis enregistrez avec un nom.",
-  "الكروكيات المحفوظة": "Croquis enregistrés",
-  "لا كروكيات بعد": "Aucun croquis pour l'instant",
-  "ارسم أول كروكي ميداني واحفظه، وسيظهر هنا وفي الصفحة الرئيسية تحت «تابع من حيث توقفت».":
-    "Dessinez votre premier croquis de terrain et enregistrez-le ; il apparaîtra ici et sur l'accueil sous « Reprendre où vous étiez ».",
-  "فتح كروكي": "Ouvrir le croquis",
-  "حذف كروكي": "Supprimer le croquis",
-  "قائمة الرسم": "Menu croquis",
-  "كروكي جديد": "Nouveau croquis",
-  "ابدأ كروكياً ميدانياً جديداً": "Commencer un nouveau croquis de terrain",
-  "متابعة آخر كروكي": "Reprendre le dernier croquis",
-  "لا يوجد كروكي محفوظ بعد": "Aucun croquis enregistré pour l'instant",
-  "كل الكروكيات": "Tous les croquis",
-  "عرض كل الكروكيات المحفوظة": "Voir tous les croquis enregistrés",
 
   // DXF reader
   "فتح ملف DXF من AutoCAD أو Covadis: معاينة المخطط، الطبقات، واستخراج النقاط":
@@ -636,7 +595,6 @@ const FR_BASE: Record<string, string> = {
   "تصدير التقارير": "Export des rapports",
   "النسخ الاحتياطي JSON": "Sauvegarde JSON",
   "المفكرة والمهام والمعدات": "Notes, tâches et équipements",
-  "الرسم السريع والمكتبة": "Croquis rapide et bibliothèque",
   "المشروع التدريبي لا يُحسب ضمن مشروع الخطة المجانية، وبياناتك لا تُحذف أبداً عند الرجوع للمجاني.":
     "Le projet d'exemple ne compte pas dans le projet de la formule gratuite, et vos données ne sont jamais supprimées en revenant au gratuit.",
   "خطط Pro": "Formules Pro",
@@ -1103,7 +1061,7 @@ const FR_BASE: Record<string, string> = {
   "الزر العائم": "Bouton flottant",
   "مقفل": "Désactivé",
   "إظهار الزر العائم": "Afficher le bouton flottant",
-  "زر سريع فوق الشاشة: مشروع جديد، حاسبة، DXF، رسم سريع.": "Bouton rapide à l'écran : nouveau projet, calcul, DXF, croquis.",
+  "زر سريع فوق الشاشة: مشروع جديد، حاسبة، DXF.": "Bouton rapide à l'écran : nouveau projet, calcul, DXF.",
   "حجم الزر": "Taille du bouton",
   "شفافية الزر": "Opacité du bouton",
   "شفافية الزر العائم": "Opacité du bouton flottant",

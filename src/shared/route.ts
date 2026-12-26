@@ -11,8 +11,6 @@ export type Route =
   | { kind: "job"; id: number }
   | { kind: "equipment" }
   | { kind: "library" }
-  | { kind: "sketch"; id: number | null; nonce?: number }
-  | { kind: "sketches" }
   | { kind: "reports" }
   | { kind: "report"; id: number }
   | { kind: "search" }
@@ -40,7 +38,7 @@ const CALC_TYPES = new Set<string>([
 
 const SIMPLE_KINDS = new Set([
   "home", "projects", "calculators", "notes", "quantities", "equipment",
-  "library", "sketches", "reports", "search", "settings", "dxf",
+  "library", "reports", "search", "settings", "dxf",
   "clients", "minicad", "learn", "converter",
 ]);
 
@@ -60,8 +58,6 @@ export function routeKey(route: Route): string {
       return `${route.kind}:${route.id}`;
     case "calculator":
       return `calculator:${route.type}`;
-    case "sketch":
-      return `sketch:${route.id ?? "new"}:${route.nonce ?? 0}`;
     case "simulator":
       return `simulator:${route.device}`;
     case "planfiles":
@@ -91,10 +87,6 @@ export function routeToHash(route: Route): string {
       return `#/${route.kind}/${route.id}`;
     case "calculator":
       return `#/calculator/${route.type}`;
-    case "sketch":
-      return route.id === null
-        ? `#/sketch/new${route.nonce ? `/${route.nonce}` : ""}`
-        : `#/sketch/${route.id}`;
     case "simulator":
       return `#/simulator/${route.device}`;
     case "planfiles":
@@ -110,7 +102,7 @@ export function routeToHash(route: Route): string {
 
 export function routeFromHash(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-  const [kind, arg, extra] = parts;
+  const [kind, arg] = parts;
   if (!kind) return { kind: "home" };
   if (SIMPLE_KINDS.has(kind) && parts.length === 1) {
     return { kind } as Route;
@@ -121,16 +113,6 @@ export function routeFromHash(hash: string): Route {
   }
   if (kind === "calculator" && arg && CALC_TYPES.has(arg) && parts.length === 2) {
     return { kind: "calculator", type: arg as CalcType };
-  }
-  if (kind === "sketch") {
-    if (arg === "new") {
-      const nonce = positiveId(extra);
-      return nonce && parts.length === 3
-        ? { kind: "sketch", id: null, nonce }
-        : { kind: "sketch", id: null };
-    }
-    const id = positiveId(arg);
-    return id && parts.length === 2 ? { kind: "sketch", id } : { kind: "home" };
   }
   if (kind === "simulator" && (arg === "level" || arg === "total-station") && parts.length === 2) {
     return { kind: "simulator", device: arg };

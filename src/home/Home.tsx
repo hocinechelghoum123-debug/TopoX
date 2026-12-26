@@ -1,11 +1,10 @@
 // Split from App.tsx (P0 modularisation) — behaviour unchanged.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, Bell, CircleHelp, Crown, Lock, PenLine, Plus, Satellite, Settings as SettingsIcon, Upload, X } from "lucide-react";
+import { AlertTriangle, Bell, CircleHelp, Crown, Lock, Plus, Satellite, Settings as SettingsIcon, Upload, X } from "lucide-react";
 import { DxfPlanArt, EquipmentArt, NotebookArt, QuantitiesArt, SurveyGlyph, SurveyorCaseArt, type SurveyGlyphKind } from "../HomeArt";
 import { useT, type Lang } from "../i18n";
-import { daysUntil, formatDate, formatDateTime, mergePrefs, proFeaturesLocked, todayStr, type Project, type State } from "../lib";
-import { EmptyState, ExampleBadge, Modal, PrimaryButton } from "../ui";
-import { SketchPreview } from "../Sketch";
+import { daysUntil, formatDate, mergePrefs, proFeaturesLocked, todayStr, type Project, type State } from "../lib";
+import { EmptyState, Modal, PrimaryButton } from "../ui";
 import { SubscriptionBanner } from "../shared/SubscriptionBits";
 import { ProjectCard, ProjectForm } from "../projects/Projects";
 import type { Route } from "../shared/route";
@@ -92,7 +91,7 @@ function HelpSheet({ onClose, go }: { onClose: () => void; go: (r: Route) => voi
     },
     {
       icon: "library", title: t("المكتبة"),
-      body: t("ملفاتك ومجلداتك، وكروكي سريع باللمس من زر الإجراءات السريعة."),
+      body: t("ملفاتك ومجلداتك في مكان واحد."),
       route: { kind: "library" },
     },
   ];
@@ -138,7 +137,6 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
     const d = daysUntil(e.calibrationDue);
     return d !== null && d >= 0 && d <= 30;
   });
-  const latestSketch = state.sketches[0];
   const latestProject = state.projects[0];
   const sub = state.settings.subscription;
   const locked = proFeaturesLocked(sub);
@@ -369,34 +367,10 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
       </button>
 
       {/* Continue where you left off */}
-      {(latestSketch || latestProject) && (
+      {latestProject && (
         <section className="mt-7">
           <h2 className="eyebrow mb-3">{t("تابع من حيث توقفت")}</h2>
-          {latestSketch ? (
-            <button
-              type="button"
-              onClick={() => go({ kind: "sketch", id: latestSketch.id })}
-              className="flex w-full items-center gap-3.5 card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] p-3 text-start ring-1 ring-[var(--border)] active:scale-[0.99]"
-              aria-label={t(`متابعة كروكي ${latestSketch.name}`)}
-            >
-              <SketchPreview
-                strokesJson={latestSketch.strokesJson}
-                className="h-[76px] w-[104px] shrink-0 rounded-2xl object-cover ring-1 ring-[var(--border)]"
-              />
-              <span className="min-w-0">
-                <span className="flex flex-wrap items-center gap-2 text-base font-bold leading-snug">
-                  {latestSketch.name}
-                  {latestSketch.isExample && <ExampleBadge />}
-                </span>
-                <span className="block text-sm text-[var(--dim)]">{t("رسم سريع")}</span>
-                <span className="block text-sm text-[var(--dim)]">
-                  {t("آخر تعديل:")} {formatDateTime(lang, latestSketch.updatedAt)}
-                </span>
-              </span>
-            </button>
-          ) : latestProject ? (
-            <ProjectCard project={latestProject} state={state} onOpen={() => go({ kind: "project", id: latestProject.id })} />
-          ) : null}
+          <ProjectCard project={latestProject} state={state} onOpen={() => go({ kind: "project", id: latestProject.id })} />
         </section>
       )}
 
@@ -493,7 +467,6 @@ export function FloatingButton({ prefs, go }: { prefs: ReturnType<typeof mergePr
     },
     { label: t("حقيبة المساح"), icon: <SurveyGlyph kind="calculator" className="h-9 w-9" />, run: () => go({ kind: "calculators" }) },
     { label: t("قراءة DXF / DWG"), icon: <SurveyGlyph kind="dxf" className="h-9 w-9" />, run: () => go({ kind: "dxf" }) },
-    { label: t("رسم سريع"), icon: <PenLine size={21} aria-hidden />, run: () => go({ kind: "sketch", id: null }) },
     { label: t("التقارير"), icon: <SurveyGlyph kind="report" className="h-9 w-9" />, run: () => go({ kind: "reports" }) },
     { label: t("العملاء"), icon: <SurveyGlyph kind="clients" className="h-9 w-9" />, run: () => go({ kind: "clients" }) },
   ];
