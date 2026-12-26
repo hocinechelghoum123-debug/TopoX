@@ -5,7 +5,7 @@
 // extract points, import them into a project, export CSV, and write a
 // DXF back from a project's points.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
 AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
@@ -53,7 +53,7 @@ import {
   coordinateReadout, parsePlanAnnotations, serializePlanAnnotations,
   type MeasurementPin, type PdfPin, type PlanAnnotations,
 } from "../field/fieldTools";
-import { L, useTri } from "../field/tri";
+import { L, tri, useTri } from "../field/tri";
 import { PromptDialog, type PromptRequest } from "./PromptDialog";
 import {
   loadAnnotations, loadEntityMoves, loadEntityOverrides, loadFavorites, loadMarkup, loadRecent,
@@ -328,6 +328,56 @@ export function DxfScreen({
       setView(viewRef.current);
     });
   };
+  // Pointermove fires far faster than frames on iPhone; writing
+  // picking/entityDrag/shapes state per event re-renders the whole
+  // 4.5k-line screen (and redraws the magnifier) per event. Coalesce
+  // to one state write per animation frame, latest value wins.
+  const pickingRafRef = useRef<number | null>(null);
+  const pendingPickingRef = useRef<MeasurePoint | null>(null);
+  const schedulePicking = (pt: MeasurePoint | null) => {
+    pendingPickingRef.current = pt;
+    if (pickingRafRef.current !== null) return;
+    pickingRafRef.current = window.requestAnimationFrame(() => {
+      pickingRafRef.current = null;
+      setPicking(pendingPickingRef.current);
+    });
+  };
+  const cancelScheduledPicking = () => {
+    if (pickingRafRef.current !== null) {
+      window.cancelAnimationFrame(pickingRafRef.current);
+      pickingRafRef.current = null;
+    }
+    pendingPickingRef.current = null;
+  };
+  const entityDragRafRef = useRef<number | null>(null);
+  const pendingEntityDragRef = useRef<{ index: number; de: number; dn: number } | null>(null);
+  const scheduleEntityDrag = (d: { index: number; de: number; dn: number }) => {
+    pendingEntityDragRef.current = d;
+    if (entityDragRafRef.current !== null) return;
+    entityDragRafRef.current = window.requestAnimationFrame(() => {
+      entityDragRafRef.current = null;
+      if (pendingEntityDragRef.current) setEntityDrag(pendingEntityDragRef.current);
+    });
+  };
+  const cancelScheduledEntityDrag = () => {
+    if (entityDragRafRef.current !== null) {
+      window.cancelAnimationFrame(entityDragRafRef.current);
+      entityDragRafRef.current = null;
+    }
+    pendingEntityDragRef.current = null;
+  };
+  const shapeDragRafRef = useRef<number | null>(null);
+  const pendingShapeDragRef = useRef<((prev: MarkupShape[]) => MarkupShape[]) | null>(null);
+  const scheduleShapeDrag = (fn: (prev: MarkupShape[]) => MarkupShape[]) => {
+    pendingShapeDragRef.current = fn;
+    if (shapeDragRafRef.current !== null) return;
+    shapeDragRafRef.current = window.requestAnimationFrame(() => {
+      shapeDragRafRef.current = null;
+      const f = pendingShapeDragRef.current;
+      pendingShapeDragRef.current = null;
+      if (f) setShapes(f);
+    });
+  };
   const zoomBy = (factor: number) => {
     const v = viewRef.current;
     scheduleView({ ...v, w: v.w * factor });
@@ -389,8 +439,12 @@ export function DxfScreen({
     const update = () => {
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
-        aspectRef.current = r.width / r.height;
-        setAspect(r.width / r.height);
+        const next = r.width / r.height;
+        // ResizeObserver echoes and sub-pixel jitter must not
+        // re-render the whole reader.
+        if (Math.abs(next - aspectRef.current) < 0.001) return;
+        aspectRef.current = next;
+        setAspect(next);
       }
     };
     update();
@@ -494,13 +548,16 @@ export function DxfScreen({
     [shownEntities],
   );
   const viewportCount = useMemo(() => {
-    if (!drawing) return 0;
+    // Only the Details sheet displays this; scanning up to 30k
+    // bboxes on every pan/zoom frame for a hidden number is pure
+    // main-thread churn on the phone.
+    if (!drawing || !showDetails) return 0;
     const viewH = view.w / aspect;
     return countEntitiesInRect(shownEntities, bboxes, {
       minE: view.cx - view.w / 2, maxE: view.cx + view.w / 2,
       minN: view.cy - viewH / 2, maxN: view.cy + viewH / 2,
     }, effectiveHidden);
-  }, [drawing, shownEntities, bboxes, view, effectiveHidden, aspect]);
+  }, [drawing, shownEntities, bboxes, view, effectiveHidden, aspect, showDetails]);
   const layerColor = useMemo(() => {
     const map = new Map<string, string>();
     drawing?.layers.forEach((l, i) => {
@@ -997,7 +1054,10 @@ export function DxfScreen({
   // (not sampled — unknown, never blank) and keep the diagnosed
   // value for the details panel.
   const handleDrawn = (stats: DrawStats) => {
-    setDrawStats((prev) => {
+    // Draw stats only feed the Details sheet. Writing them on every
+    // pan/zoom frame re-rendered the whole screen a second time per
+    // frame; skip unless someone can see them or a blank check runs.
+    if (showDetails || pendingBlankCheckRef.current) setDrawStats((prev) => {
       const merged: DrawStats = {
         ...stats,
         paintedPixels: stats.paintedPixels ?? prev?.paintedPixels ?? null,
@@ -1020,6 +1080,12 @@ export function DxfScreen({
       pendingBlankCheckRef.current = true; // verify the recovery draw
     }
   };
+
+  const handleDrawnRef = useRef(handleDrawn);
+  handleDrawnRef.current = handleDrawn;
+  const stableHandleDrawn = useCallback(
+    (stats: DrawStats) => handleDrawnRef.current(stats), [],
+  );
 
   const downloadConverted = async () => {
     if (!converted) return;
@@ -1721,14 +1787,85 @@ export function DxfScreen({
     ? shownEntities[selectedEntityIndex] ?? null : null;
   const selectedEntityMove = selectedEntityIndex !== null
     ? entityMoves[entityMoveKey(space, selectedEntityIndex)] : undefined;
-  const entityKindLabel = (entity: DxfEntity): string => t3(
+  const entityKindLabel = useCallback((entity: DxfEntity): string => tri(lang,
     entity.kind === "text" ? L("نص", "Texte", "Text")
       : entity.kind === "circle" ? L("دائرة", "Cercle", "Circle")
         : entity.kind === "arc" ? L("قوس", "Arc", "Arc")
           : entity.kind === "point" ? L("نقطة", "Point", "Point")
             : entity.kind === "image" ? L("صورة", "Image", "Image")
               : L("خط/متعدد", "Ligne/polyligne", "Line/polyline"),
-  );
+  ), [lang]);
+  // Workspace panel data, computed ONLY while the panel is open.
+  // Previously these props were built inline on every render: two
+  // full passes over up to 30k entities (objects + total) plus
+  // layer/file maps, on every pan/zoom frame, even with both
+  // panels closed — the render/memory churn behind the iOS tab
+  // kill on large drawings. Closed panel = zero panel work, and
+  // the panels themselves are not mounted at all.
+  const workspaceLayers = useMemo(() => {
+    if (!leftPanelOpen || !drawing) return [];
+    return drawing.layers.map((l) => ({
+      name: l.name, count: l.count,
+      color: layerColor.get(l.name) ?? markupColor,
+      hidden: hidden.has(l.name),
+    }));
+  }, [leftPanelOpen, drawing, layerColor, markupColor, hidden]);
+  const workspaceObjects = useMemo(() => {
+    if (!leftPanelOpen) return { objects: [], total: 0 };
+    const objects: { index: number; label: string; layer: string }[] = [];
+    let total = 0;
+    for (let index = 0; index < shownEntities.length; index++) {
+      const entity = shownEntities[index];
+      if (!entity || isDeletedEntity(entity)) continue;
+      total += 1;
+      if (objects.length < 300) {
+        objects.push({
+          index,
+          label: entity.kind === "text" ? entity.text : entityKindLabel(entity),
+          layer: entity.layer,
+        });
+      }
+    }
+    return { objects, total };
+  }, [leftPanelOpen, shownEntities, entityKindLabel]);
+  const workspaceFiles = useMemo(() => {
+    if (!leftPanelOpen) return [];
+    return [
+      { name: fileName, meta: space, current: true },
+      ...recent.filter((r) => r.name !== fileName).map((r) => ({
+        name: r.name, meta: `${formatMb(r.size)} MB`, current: false,
+      })),
+      ...library.filter((i) => /\.(dwg|dxf)$/i.test(i.name) && i.name !== fileName
+        && !recent.some((r) => r.name === i.name)).map((i) => ({
+        name: i.name, meta: tri(lang, L("المكتبة", "Bibliothèque", "Library")), current: false,
+      })),
+    ];
+  }, [leftPanelOpen, fileName, space, recent, library, lang]);
+  const closeLeftPanel = useCallback(() => setLeftPanelOpen(false), []);
+  const closeRightPanel = useCallback(() => setRightPanelOpen(false), []);
+  const toggleWorkspaceLayer = useCallback((name: string) => setHidden((prev) => {
+    const next = new Set(prev);
+    if (next.has(name)) next.delete(name); else next.add(name);
+    return next;
+  }), []);
+  const selectWorkspaceObject = useCallback((index: number) => {
+    setSelectedEntityIndex(index);
+    setSelectionKind("entity");
+    const entity = shownEntities[index];
+    if (entity) {
+      const a = entityAnchor(entity);
+      setView((v) => ({ ...v, cx: a.e, cy: a.n }));
+    }
+    if (window.innerWidth < 1024) setLeftPanelOpen(false);
+  }, [shownEntities]);
+  const reopenRecentRef = useRef(reopenRecent);
+  reopenRecentRef.current = reopenRecent;
+  const openWorkspaceFile = useCallback((name: string) => {
+    const entry = recent.find((r) => r.name === name);
+    const item = library.find((i) => i.name === name);
+    setLeftPanelOpen(false);
+    void reopenRecentRef.current(entry ?? { name, size: item?.sizeBytes ?? 0, at: item?.createdAt ?? new Date().toISOString(), libraryId: item?.id });
+  }, [recent, library]);
   const setEntityMove = (index: number, de: number, dn: number) => {
     const raw = rawShownEntities[index];
     if (!raw) return;
@@ -2602,7 +2739,7 @@ ${all.join(", ")}`,
             <Card className={`relative order-1 !p-0 overflow-hidden bg-black !rounded-none !shadow-none !ring-0 ${stageFullscreen ? "fixed inset-0 z-50" : showDetails ? "h-dvh shrink-0" : "min-h-0 flex-1"}`}>
               {/* FastView-style top bar, overlaying the full-screen canvas */}
               <div
-                className="absolute inset-x-0 top-0 z-30 flex items-center gap-1 bg-[#111]/95 text-white backdrop-blur"
+                className="absolute inset-x-0 top-0 z-30 flex items-center gap-1 bg-[#111] text-white"
                 style={{
                   paddingTop: "calc(env(safe-area-inset-top) + 6px)",
                   paddingBottom: 6,
@@ -2851,7 +2988,7 @@ ${all.join(", ")}`,
                       const d = dragEntityRef.current;
                       d.de = d.origDe + pt.e - d.startE;
                       d.dn = d.origDn + pt.n - d.startN;
-                      setEntityDrag({ index: d.index, de: pt.e - d.startE, dn: pt.n - d.startN });
+                      scheduleEntityDrag({ index: d.index, de: pt.e - d.startE, dn: pt.n - d.startN });
                       return;
                     }
                     if (dragShapeRef.current) {
@@ -2861,8 +2998,10 @@ ${all.join(", ")}`,
                         n: v.cy - ((e.clientY - rect.top) / rect.height - 0.5) * (v.w / (rect.width / rect.height)),
                       };
                       const d = dragShapeRef.current;
-                      setShapes((prev) => prev.map((sh) => sh.id === d.id
-                        ? { ...sh, points: d.orig.map((q) => ({ e: q.e + pt.e - d.startE, n: q.n + pt.n - d.startN })) }
+                      const de = pt.e - d.startE;
+                      const dn = pt.n - d.startN;
+                      scheduleShapeDrag((prev) => prev.map((sh) => sh.id === d.id
+                        ? { ...sh, points: d.orig.map((q) => ({ e: q.e + de, n: q.n + dn })) }
                         : sh));
                       return;
                     }
@@ -2876,7 +3015,7 @@ ${all.join(", ")}`,
                       return;
                     }
                     if (measureMode !== "none" || drawKind) {
-                      setPicking(toPlan(e.clientX, e.clientY, rect));
+                      schedulePicking(toPlan(e.clientX, e.clientY, rect));
                       return;
                     }
                     const unitsPerPx = gesture.startView.w / rect.width;
@@ -2890,7 +3029,7 @@ ${all.join(", ")}`,
                     if (dragEntityRef.current && pointersRef.current.size === 1) {
                       const d = dragEntityRef.current;
                       dragEntityRef.current = null;
-                      setEntityDrag(null);
+                      cancelScheduledEntityDrag(); setEntityDrag(null);
                       const movedBy = Math.hypot(d.de - d.origDe, d.dn - d.origDn);
                       if (movedBy > viewRef.current.w * 0.002) {
                         const raw = rawShownEntities[d.index];
@@ -2934,7 +3073,7 @@ ${all.join(", ")}`,
                       };
                     } else if (pointersRef.current.size === 0) {
                       gestureRef.current = null;
-                      setPicking(null);
+                      cancelScheduledPicking(); setPicking(null);
                     }
                     if (sketchingRef.current && (drawKind === "sketch" || drawKind === "smartpen")) {
                       sketchingRef.current = false;
@@ -2960,12 +3099,12 @@ ${all.join(", ")}`,
                   }}
                   onPointerCancel={(e) => {
                     dragEntityRef.current = null;
-                    setEntityDrag(null);
+                    cancelScheduledEntityDrag(); setEntityDrag(null);
                     tapEntityRef.current = null;
                     pointersRef.current.delete(e.pointerId);
                     if (pointersRef.current.size === 0) {
                       gestureRef.current = null;
-                      setPicking(null);
+                      cancelScheduledPicking(); setPicking(null);
                     }
                   }}
                   onContextMenu={(e) => e.preventDefault()}
@@ -2984,7 +3123,7 @@ ${all.join(", ")}`,
                   excludeIndex={entityDrag?.index ?? null}
                   ariaLabel={t("معاينة المخطط")}
                   className="absolute inset-0 h-full w-full"
-                  onDrawn={handleDrawn}
+                  onDrawn={stableHandleDrawn}
                   // Painted-pixel readback on the first draw after a
                   // load (and the recovery redraw) only — never on
                   // pan/zoom. The magnifier canvas never diagnoses.
@@ -3387,62 +3526,26 @@ ${all.join(", ")}`,
                 )}
               </div>
 
+              {leftPanelOpen && (
               <LeftWorkspacePanel
                 open={leftPanelOpen}
-                onClose={() => setLeftPanelOpen(false)}
-                layers={drawing.layers.map((l) => ({
-                  name: l.name, count: l.count,
-                  color: layerColor.get(l.name) ?? markupColor,
-                  hidden: hidden.has(l.name),
-                }))}
+                onClose={closeLeftPanel}
+                layers={workspaceLayers}
                 currentLayer={currentLayer}
                 onSelectLayer={setCurrentLayer}
-                onToggleLayer={(name) => setHidden((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(name)) next.delete(name); else next.add(name);
-                  return next;
-                })}
-                objects={shownEntities
-                  .map((entity, index) => ({ entity, index }))
-                  .filter(({ entity }) => !isDeletedEntity(entity))
-                  .slice(0, 300)
-                  .map(({ entity, index }) => ({
-                    index,
-                    label: entity.kind === "text" ? entity.text : entityKindLabel(entity),
-                    layer: entity.layer,
-                  }))}
-                objectTotal={shownEntities.filter((e) => !isDeletedEntity(e)).length}
+                onToggleLayer={toggleWorkspaceLayer}
+                objects={workspaceObjects.objects}
+                objectTotal={workspaceObjects.total}
                 selectedIndex={selectionKind === "entity" ? selectedEntityIndex : null}
-                onSelectObject={(index) => {
-                  setSelectedEntityIndex(index);
-                  setSelectionKind("entity");
-                  const entity = shownEntities[index];
-                  if (entity) {
-                    const a = entityAnchor(entity);
-                    setView((v) => ({ ...v, cx: a.e, cy: a.n }));
-                  }
-                  if (window.innerWidth < 1024) setLeftPanelOpen(false);
-                }}
-                files={[
-                  { name: fileName, meta: space, current: true },
-                  ...recent.filter((r) => r.name !== fileName).map((r) => ({
-                    name: r.name, meta: `${formatMb(r.size)} MB`, current: false,
-                  })),
-                  ...library.filter((i) => /\.(dwg|dxf)$/i.test(i.name) && i.name !== fileName
-                    && !recent.some((r) => r.name === i.name)).map((i) => ({
-                    name: i.name, meta: t3(L("المكتبة", "Bibliothèque", "Library")), current: false,
-                  })),
-                ]}
-                onOpenFile={(name) => {
-                  const entry = recent.find((r) => r.name === name);
-                  const item = library.find((i) => i.name === name);
-                  setLeftPanelOpen(false);
-                  void reopenRecent(entry ?? { name, size: item?.sizeBytes ?? 0, at: item?.createdAt ?? new Date().toISOString(), libraryId: item?.id });
-                }}
+                onSelectObject={selectWorkspaceObject}
+                files={workspaceFiles}
+                onOpenFile={openWorkspaceFile}
               />
+              )}
+              {rightPanelOpen && (
               <RightPropertiesPanel
                 open={rightPanelOpen}
-                onClose={() => setRightPanelOpen(false)}
+                onClose={closeRightPanel}
                 title={t3(L("الخصائص", "Propriétés", "Properties"))}
               >
                 {selectionKind === "entity" && selectedEntity ? (
@@ -3555,9 +3658,10 @@ ${all.join(", ")}`,
                   </div>
                 )}
               </RightPropertiesPanel>
+              )}
               {/* FastView-style bottom tabs + horizontal sub-tool strip,
                   overlaying the canvas; panels expand upward over it. */}
-              <div className="absolute inset-x-0 bottom-0 z-30 bg-[#111]/95 text-white backdrop-blur" onPointerDown={(e) => e.stopPropagation()}>
+              <div className="absolute inset-x-0 bottom-0 z-30 bg-[#111] text-white" onPointerDown={(e) => e.stopPropagation()}>
                 {panel && (
                   <div role="dialog" aria-label={t3(L("أدوات", "Outils", "Tools"))}
                     className="max-h-56 overflow-y-auto border-t border-white/10 px-2 py-2">
@@ -3868,7 +3972,7 @@ ${all.join(", ")}`,
                 style={{ bottom: "calc(env(safe-area-inset-bottom) + 70px)" }}
                 onPointerDown={(e) => e.stopPropagation()}>
               {measureMode !== "none" && !hideMeasure && (
-                <div className="rounded-2xl bg-[var(--surface)]/95 px-4 py-3 shadow-lg ring-1 ring-[var(--border)] backdrop-blur" role="status">
+                <div className="rounded-2xl bg-[var(--surface)] px-4 py-3 shadow-lg ring-1 ring-[var(--border)]" role="status">
                   {measureDistance ? (
                     <div>
                       <ResultRow label={`${t("المسافة المقاسة")} (${prefs.lengthUnit})`} value={fmt(convertLength(measureDistance.distance, prefs.lengthUnit), dec)} strong />
@@ -3952,7 +4056,7 @@ ${all.join(", ")}`,
                 </div>
               )}
               {measureMode !== "none" && readoutPoint && (
-                <div className="rounded-2xl bg-[var(--surface)]/95 p-3 shadow-lg ring-1 ring-[var(--border)] backdrop-blur" role="status">
+                <div className="rounded-2xl bg-[var(--surface)] p-3 shadow-lg ring-1 ring-[var(--border)]" role="status">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="flex-1 font-bold">
                       {t3(L("قراءة الإحداثيات", "Lecture des coordonnées", "Coordinate readout"))}
@@ -4014,7 +4118,7 @@ ${all.join(", ")}`,
                 </p>
               )}
               {pendingPin && (
-                <div className="rounded-2xl bg-[var(--surface)]/95 p-3 shadow-lg ring-1 ring-[var(--border)] backdrop-blur">
+                <div className="rounded-2xl bg-[var(--surface)] p-3 shadow-lg ring-1 ring-[var(--border)]">
                   <p className="num text-sm font-semibold text-[var(--dim)]">
                     E={fmt(pendingPin.e, dec)} · N={fmt(pendingPin.n, dec)}
                   </p>
@@ -4055,7 +4159,7 @@ ${all.join(", ")}`,
                 </div>
               )}
               {pinnedMeasurements.length > 0 && (
-                <div className="rounded-2xl bg-[var(--surface)]/95 p-3 shadow-lg ring-1 ring-[var(--border)] backdrop-blur">
+                <div className="rounded-2xl bg-[var(--surface)] p-3 shadow-lg ring-1 ring-[var(--border)]">
                   <h3 className="font-bold">
                     {t3(L("قياسات مثبتة على المخطط", "Mesures épinglées sur le plan", "Pinned measurements"))}
                     {" "}(<span className="num">{pinnedMeasurements.length}</span>)
@@ -4090,7 +4194,7 @@ ${all.join(", ")}`,
                 </div>
               )}
               {pins.length > 0 && (
-                <div className="rounded-2xl bg-[var(--surface)]/95 p-3 shadow-lg ring-1 ring-[var(--border)] backdrop-blur">
+                <div className="rounded-2xl bg-[var(--surface)] p-3 shadow-lg ring-1 ring-[var(--border)]">
                   <h3 className="font-bold">
                     {t("ملاحظات على المخطط")} (<span className="num">{pins.length}</span>)
                   </h3>

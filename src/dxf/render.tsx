@@ -14,7 +14,7 @@
 // whole canvas) forces a GPU/CPU sync, so it runs on the FIRST draw
 // of a drawing only (plus the blank-recovery redraw) — never on
 // pan/zoom/resize, where it was pure jank on every gesture frame.
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import {
   dashForLinetype, type DxfEntity, type EntityBbox,
 } from "../dxf";
@@ -120,7 +120,21 @@ function entityColor(
   return dark ? vividOnBlack(raw) : visibleColor(raw);
 }
 
-export function DxfCanvas({
+/**
+ * Backing-store DPR cap by drawing weight. A full-screen canvas at
+ * DPR 3 (iPhone Pro) is ~9x the CSS pixels; even DPR 2 is 4x, and
+ * every pan/zoom frame re-rasterises up to 30k entities into it
+ * while the WASM heap and entity arrays are also resident — the
+ * combination iOS Safari answers with "A problem repeatedly
+ * occurred". Dense drawings trade a little sharpness for staying
+ * alive; small drawings keep full retina.
+ */
+export function canvasDpr(entityCount: number, deviceDpr: number): number {
+  const cap = entityCount > 15000 ? 1.25 : entityCount > 6000 ? 1.5 : 2;
+  return Math.min(cap, deviceDpr || 1);
+}
+
+export const DxfCanvas = memo(function DxfCanvas({
   entities, bboxes, view, aspect, hidden, layerColor, layerLinetype,
   prefs, strokeBoost = 1, ariaLabel, className, onDrawn, dark = false,
   excludeIndex = null, diagnosePainted = false,
@@ -147,9 +161,7 @@ export function DxfCanvas({
       const cssW = canvas.clientWidth;
       const cssH = canvas.clientHeight;
       if (cssW === 0 || cssH === 0) return;
-      // Cap DPR at 2: full retina buffers of a 30k-entity drawing are
-      // memory the phone does not need to spend.
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = canvasDpr(entities.length, window.devicePixelRatio || 1);
       const pxW = Math.round(cssW * dpr);
       const pxH = Math.round(cssH * dpr);
       if (canvas.width !== pxW || canvas.height !== pxH) {
@@ -338,8 +350,18 @@ export function DxfCanvas({
       onDrawnRef.current?.({ drawn, culled, paintedPixels });
     };
     draw();
+    // ResizeObserver fires once immediately on observe(): without a
+    // size guard that redraws the whole drawing a second time on
+    // mount and on every effect re-run — pure memory/CPU spike.
+    let lastW = canvas.clientWidth;
+    let lastH = canvas.clientHeight;
     const observer = typeof ResizeObserver !== "undefined"
-      ? new ResizeObserver(() => draw())
+      ? new ResizeObserver(() => {
+          if (canvas.clientWidth === lastW && canvas.clientHeight === lastH) return;
+          lastW = canvas.clientWidth;
+          lastH = canvas.clientHeight;
+          draw();
+        })
       : null;
     if (observer) observer.observe(canvas);
     return () => observer?.disconnect();
@@ -354,4 +376,4 @@ export function DxfCanvas({
       style={{ background: dark ? BG_DARK : BG }}
     />
   );
-}
+});

@@ -3,7 +3,7 @@
 // status bar. Dark CAD theme, collapsible drawers on mobile,
 // fixed side panels on desktop (lg+). Pure presentation: all state
 // and operations live in DxfScreen; nothing here fakes an edit.
-import type { ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { Eye, EyeOff, FolderOpen, Layers, ListTree, X } from "lucide-react";
 import { L, useTri } from "../field/tri";
 
@@ -11,10 +11,13 @@ export interface WorkspaceLayer { name: string; count: number; color: string; hi
 export interface WorkspaceObject { index: number; label: string; layer: string }
 export interface WorkspaceFile { name: string; meta: string; current: boolean }
 
+// No backdrop-blur: blurring a full-height drawer over a live CAD
+// canvas forces iOS WebKit to re-composite the canvas every frame
+// and is a known tab-kill contributor on large drawings.
 const panelCls =
-  "absolute z-40 flex flex-col bg-[#14181d]/97 text-white shadow-2xl ring-1 ring-white/15 backdrop-blur";
+  "absolute z-40 flex flex-col bg-[#14181d] text-white shadow-2xl ring-1 ring-white/15";
 
-export function LeftWorkspacePanel(props: {
+export const LeftWorkspacePanel = memo(function LeftWorkspacePanel(props: {
   open: boolean;
   onClose: () => void;
   layers: WorkspaceLayer[];
@@ -29,6 +32,12 @@ export function LeftWorkspacePanel(props: {
   onOpenFile: (name: string) => void;
 }) {
   const t3 = useTri();
+  // Windowed lists: rendering 300 object rows (plus every layer) as
+  // DOM on a phone that is already holding a 30k-entity drawing and
+  // the WASM heap is exactly the memory spike that gets the tab
+  // killed. Render a page at a time; "show more" widens it.
+  const [objectShown, setObjectShown] = useState(60);
+  const [layerShown, setLayerShown] = useState(80);
   if (!props.open) return null;
   return (
     <aside
@@ -46,7 +55,7 @@ export function LeftWorkspacePanel(props: {
         </button>
       </div>
       <ul className="max-h-[38%] divide-y divide-white/8 overflow-y-auto px-2">
-        {props.layers.map((layer) => (
+        {props.layers.slice(0, layerShown).map((layer) => (
           <li key={layer.name} className="flex items-center gap-1.5 py-1">
             <span className="h-3.5 w-3.5 shrink-0 rounded" style={{ background: layer.color }} aria-hidden />
             <button type="button" onClick={() => props.onSelectLayer(layer.name)}
@@ -62,6 +71,15 @@ export function LeftWorkspacePanel(props: {
             </button>
           </li>
         ))}
+        {props.layers.length > layerShown && (
+          <li>
+            <button type="button" onClick={() => setLayerShown((n) => n + 80)}
+              className="w-full rounded-lg px-2 py-2 text-start text-sm font-bold text-[var(--accent)] active:scale-[0.99]">
+              {t3(L("عرض المزيد من الطبقات", "Afficher plus de calques", "Show more layers"))}
+              <span className="num ms-1 text-xs text-white/50">{layerShown}/{props.layers.length}</span>
+            </button>
+          </li>
+        )}
       </ul>
       <div className="flex items-center gap-2 px-3 pb-1 pt-3">
         <ListTree size={17} aria-hidden className="text-[var(--accent)]" />
@@ -71,8 +89,8 @@ export function LeftWorkspacePanel(props: {
         </h2>
       </div>
       <ul className="min-h-0 flex-1 divide-y divide-white/8 overflow-y-auto px-2">
-        {props.objects.map((obj) => (
-          <li key={obj.index}>
+        {props.objects.slice(0, objectShown).map((obj) => (
+          <li key={obj.index} style={{ contentVisibility: "auto", containIntrinsicSize: "auto 37px" }}>
             <button type="button" aria-pressed={props.selectedIndex === obj.index}
               onClick={() => props.onSelectObject(obj.index)}
               className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-start text-sm active:scale-[0.99] ${props.selectedIndex === obj.index ? "bg-[var(--accent)] font-black text-[var(--on-accent)]" : ""}`}>
@@ -82,7 +100,16 @@ export function LeftWorkspacePanel(props: {
             </button>
           </li>
         ))}
-        {props.objectTotal > props.objects.length && (
+        {props.objects.length > objectShown && (
+          <li>
+            <button type="button" onClick={() => setObjectShown((n) => n + 60)}
+              className="w-full rounded-lg px-2 py-2 text-start text-sm font-bold text-[var(--accent)] active:scale-[0.99]">
+              {t3(L("عرض المزيد من العناصر", "Afficher plus d'objets", "Show more objects"))}
+              <span className="num ms-1 text-xs text-white/50">{objectShown}/{props.objects.length}</span>
+            </button>
+          </li>
+        )}
+        {props.objectTotal > props.objects.length && objectShown >= props.objects.length && (
           <li className="px-2 py-2 text-xs text-white/50">
             {t3(L("تُعرض أول العناصر فقط؛ اضغط عنصراً في الرسم لتحديده", "Premiers objets seulement ; touchez le dessin pour sélectionner", "Showing first objects only; tap the drawing to select"))}
           </li>
@@ -105,9 +132,9 @@ export function LeftWorkspacePanel(props: {
       </ul>
     </aside>
   );
-}
+});
 
-export function RightPropertiesPanel(props: {
+export const RightPropertiesPanel = memo(function RightPropertiesPanel(props: {
   open: boolean;
   onClose: () => void;
   title: string;
@@ -132,9 +159,9 @@ export function RightPropertiesPanel(props: {
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">{props.children}</div>
     </aside>
   );
-}
+});
 
-export function WorkspaceStatusBar(props: {
+export const WorkspaceStatusBar = memo(function WorkspaceStatusBar(props: {
   coords: string;
   tool: string;
   document: string;
@@ -158,4 +185,4 @@ export function WorkspaceStatusBar(props: {
       )}
     </div>
   );
-}
+});
