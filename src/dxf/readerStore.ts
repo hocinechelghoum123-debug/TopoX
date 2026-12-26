@@ -5,7 +5,7 @@
 import {
   parsePlanAnnotations, type PlanAnnotations,
 } from "../field/fieldTools";
-import { parseEntityMoves, type EntityMoveMap } from "./entityEdit";
+import { parseEntityMoves, parseEntityOverrides, type EntityMoveMap, type EntityOverrideMap } from "./entityEdit";
 
 /** Race an await against a deadline so nothing can hang silently. */
 export function withDeadline<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -143,3 +143,18 @@ export function saveAnnotations(fileName: string, annotations: PlanAnnotations) 
 }
 export interface MeasurePoint { e: number; n: number; snapped: boolean; snapKind?: string }
 
+
+export const ENTITY_OVERRIDES_KEY = "topox-cad-entity-overrides-v1";
+export function loadEntityOverrides(fileName: string): EntityOverrideMap {
+  try {
+    const all = JSON.parse(window.localStorage.getItem(ENTITY_OVERRIDES_KEY) ?? "{}") as Record<string, unknown>;
+    return parseEntityOverrides(all[fileName]);
+  } catch { return {}; }
+}
+export function saveEntityOverrides(fileName: string, overrides: EntityOverrideMap) {
+  try {
+    const all = JSON.parse(window.localStorage.getItem(ENTITY_OVERRIDES_KEY) ?? "{}") as Record<string, unknown>;
+    if (Object.keys(overrides).length) all[fileName] = overrides; else delete all[fileName];
+    window.localStorage.setItem(ENTITY_OVERRIDES_KEY, JSON.stringify(all));
+  } catch { /* storage unavailable */ }
+}

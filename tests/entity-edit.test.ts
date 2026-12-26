@@ -119,3 +119,37 @@ describe("edited DXF export", () => {
     expect(parsed.layers.map((l) => l.name)).toContain("TEXTES");
   });
 });
+
+import {
+  DELETED_LAYER, applyEntityOverrides, entityAnchor, entityDimensions,
+  parseEntityOverrides, type EntityOverrideMap,
+} from "../src/dxf/entityEdit";
+
+describe("property/delete overlay", () => {
+  test("delete/layer/color/text apply, indices preserved, export excludes deleted", () => {
+    const overrides: EntityOverrideMap = {
+      "model:0": { fp: entityFingerprint(line), deleted: true },
+      "model:1": { fp: entityFingerprint(text), layer: "NOTES", trueColor: "#ff0000", text: "Lot 13" },
+      "model:2": { fp: "wrong", deleted: true },
+    };
+    const out = applyEntityOverrides(entities, overrides, "model", entities);
+    expect(out).toHaveLength(entities.length);
+    expect(out[0]!.layer).toBe(DELETED_LAYER);
+    expect(out[1]).toMatchObject({ layer: "NOTES", trueColor: "#ff0000", text: "Lot 13" });
+    expect(out[2]).toBe(circle);
+    const parsed = parseDxf(generateEntitiesDxf(out, 6));
+    expect(parsed.entities.some((e) => e.kind === "polyline")).toBe(false);
+    expect(parsed.entities.find((e) => e.kind === "text")).toMatchObject({ text: "Lot 13", layer: "NOTES" });
+    expect(parsed.layers.map((l) => l.name)).not.toContain(DELETED_LAYER);
+  });
+  test("persisted overrides validation + dimensions/anchor", () => {
+    expect(parseEntityOverrides({
+      "model:0": { fp: "x", deleted: true, trueColor: "red", layer: 3 },
+      "model:1": { deleted: true },
+      "model:2": { fp: "y" },
+    })).toEqual({ "model:0": { fp: "x", deleted: true } });
+    expect(entityDimensions(circle)).toEqual([{ label: "R", value: 5 }, { label: "⌀", value: 10 }]);
+    expect(entityDimensions(line)[0]).toEqual({ label: "L", value: 10 });
+    expect(entityAnchor(line)).toEqual({ e: 5, n: 0 });
+  });
+});

@@ -17,7 +17,7 @@ AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
   Plus, RotateCw, Scaling, Spline, Square, StickyNote, Waypoints,
   Star, MoreVertical, Palette, Mic, Image as ImageIcon, ArrowUpRight,
   Cloud, Slash, Scissors, Expand, Slice, CornerUpRight, RefreshCw, List, Hash, Gauge, CircleDot, Diameter, ChevronRight,
-  Radius, Baseline, AudioLines, FolderOpen, } from "lucide-react";
+  Radius, Baseline, AudioLines, FolderOpen, PanelLeft, SlidersHorizontal, } from "lucide-react";
 import { api } from "../api";
 import { deleteBlob, getBlob, putBlob } from "../local/store";
 
@@ -34,7 +34,7 @@ import {
   cadFileSizeVerdict, cancelCadWorkerWork, clearWorkerDxf,
   convertDwgAndOpen, detectDwgVersion, downloadWorkerDxf,
   dwgVersionLabel, formatMb, parseDxfFileInWorker, type CadStage,
-} from "../dwg";
+} from "./cadEngine";
 import { HugeParseError } from "./hugeParse";
 import {
   AREA_UNIT_LABEL, convertArea, convertLength, distanceBearing, downloadText,
@@ -56,15 +56,20 @@ import {
 import { L, useTri } from "../field/tri";
 import { PromptDialog, type PromptRequest } from "./PromptDialog";
 import {
-  loadAnnotations, loadEntityMoves, loadFavorites, loadMarkup, loadRecent,
-  recentBlobKey, saveAnnotations, saveEntityMoves, saveFavorites,
+  loadAnnotations, loadEntityMoves, loadEntityOverrides, loadFavorites, loadMarkup, loadRecent,
+  recentBlobKey, saveAnnotations, saveEntityMoves, saveEntityOverrides, saveFavorites,
   saveMarkup, saveRecent, withDeadline,
   type CadPanel, type DrawKind, type MarkupShape, type MeasureMode,
   type MeasurePoint, type NotePin, type RecentFile,
 } from "./readerStore";
 import {
-  applyEntityMoves, entityFingerprint, entityMoveKey, generateEntitiesDxf,
-  hitTestEntity, translateEntity, type EntityMoveMap,
+  LeftWorkspacePanel, RightPropertiesPanel, WorkspaceStatusBar,
+} from "./WorkspacePanels";
+import {
+  DELETED_LAYER, applyEntityMoves, applyEntityOverrides, entityAnchor,
+  entityDimensions, entityFingerprint, entityMoveKey, generateEntitiesDxf,
+  hitTestEntity, isDeletedEntity, translateEntity,
+  type EntityMoveMap, type EntityOverride, type EntityOverrideMap,
 } from "./entityEdit";
 
 
@@ -201,13 +206,16 @@ export function DxfScreen({
   const [stageFullscreen, setStageFullscreen] = useState(false);
   // One history for markup shapes AND source-entity moves, so the
   // top-bar undo/redo covers both kinds of edit.
-  type EditSnapshot = { shapes: MarkupShape[]; moves: EntityMoveMap };
+  type EditSnapshot = { shapes: MarkupShape[]; moves: EntityMoveMap; overrides: EntityOverrideMap };
   const [undoStack, setUndoStack] = useState<EditSnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<EditSnapshot[]>([]);
   const dragShapeRef = useRef<{ id: string; startE: number; startN: number; orig: { e: number; n: number }[]; before: MarkupShape[] } | null>(null);
   // Source-entity moving: overlay translations per file (original
   // bytes never modified), selected entity, explicit move tool.
   const [entityMoves, setEntityMoves] = useState<EntityMoveMap>({});
+  const [entityOverrides, setEntityOverrides] = useState<EntityOverrideMap>({});
+  const [leftPanelOpen, setLeftPanelOpen] = useState(false);
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [selectedEntityIndex, setSelectedEntityIndex] = useState<number | null>(null);
   const [selectionKind, setSelectionKind] = useState<"shape" | "entity" | null>(null);
   const [moveEntityMode, setMoveEntityMode] = useState(false);
@@ -442,6 +450,9 @@ export function DxfScreen({
   useEffect(() => {
     if (fileName) saveEntityMoves(fileName, entityMoves);
   }, [entityMoves, fileName]);
+  useEffect(() => {
+    if (fileName) saveEntityOverrides(fileName, entityOverrides);
+  }, [entityOverrides, fileName]);
 
   const points = useMemo(
     () => (drawing ? extractPoints(drawing, includeVertices) : []),
@@ -460,13 +471,19 @@ export function DxfScreen({
   // What the user sees/measure/snaps to: source entities with the
   // saved move overlay applied (original file bytes untouched).
   const shownEntities = useMemo<DxfEntity[]>(
-    () => applyEntityMoves(rawShownEntities, entityMoves, space),
-    [rawShownEntities, entityMoves, space],
+    () => applyEntityOverrides(
+      applyEntityMoves(rawShownEntities, entityMoves, space),
+      entityOverrides, space, rawShownEntities,
+    ),
+    [rawShownEntities, entityMoves, entityOverrides, space],
+  );
+  const effectiveHidden = useMemo(
+    () => new Set([...hidden, DELETED_LAYER]), [hidden],
   );
   // Blank-preview diagnostic inputs: what would actually be drawn.
   const visibleCount = useMemo(
-    () => shownEntities.filter((e) => !hidden.has(e.layer)).length,
-    [shownEntities, hidden],
+    () => shownEntities.filter((e) => !effectiveHidden.has(e.layer)).length,
+    [shownEntities, effectiveHidden],
   );
   const fitInfo = useMemo(
     () => (drawing ? robustFitBounds(drawing.entities) : null),
@@ -482,8 +499,8 @@ export function DxfScreen({
     return countEntitiesInRect(shownEntities, bboxes, {
       minE: view.cx - view.w / 2, maxE: view.cx + view.w / 2,
       minN: view.cy - viewH / 2, maxN: view.cy + viewH / 2,
-    }, hidden);
-  }, [drawing, shownEntities, bboxes, view, hidden, aspect]);
+    }, effectiveHidden);
+  }, [drawing, shownEntities, bboxes, view, effectiveHidden, aspect]);
   const layerColor = useMemo(() => {
     const map = new Map<string, string>();
     drawing?.layers.forEach((l, i) => {
@@ -512,7 +529,7 @@ export function DxfScreen({
     const circles: { e: number; n: number; r: number }[] = [];
     if (!drawing) return { points, segments, circles };
     for (const entity of shownEntities) {
-      if (hidden.has(entity.layer)) continue;
+      if (effectiveHidden.has(entity.layer)) continue;
       if (entity.kind === "polyline") {
         const pts = entity.pts;
         if (prefs.snaps.END) for (const pt of pts) points.push({ e: pt.e, n: pt.n, kind: "END" });
@@ -562,7 +579,7 @@ export function DxfScreen({
       }
     }
     return { points, segments, circles };
-  }, [drawing, shownEntities, hidden, prefs.snaps]);
+  }, [drawing, shownEntities, effectiveHidden, prefs.snaps]);
 
   const textMatches = useMemo(() => {
     if (!drawing || layerQuery.trim().length < 2) return [];
@@ -639,6 +656,9 @@ export function DxfScreen({
     setShapes(loadMarkup(name));
     setSelectedShapeId(null);
     setEntityMoves(loadEntityMoves(name));
+    setEntityOverrides(loadEntityOverrides(name));
+    setLeftPanelOpen(false);
+    setRightPanelOpen(false);
     setSelectedEntityIndex(null);
     setSelectionKind(null);
     setMoveEntityMode(false);
@@ -1578,30 +1598,37 @@ export function DxfScreen({
 
   // ----- Mini-CAD stage: markup drawing + editing over the plan -----
   const commitShapes = (next: MarkupShape[]) => {
-    setUndoStack((prev) => [...prev.slice(-49), { shapes, moves: entityMoves }]);
+    setUndoStack((prev) => [...prev.slice(-49), { shapes, moves: entityMoves, overrides: entityOverrides }]);
     setRedoStack([]);
     setShapes(next);
   };
   const commitEntityMoves = (next: EntityMoveMap) => {
-    setUndoStack((prev) => [...prev.slice(-49), { shapes, moves: entityMoves }]);
+    setUndoStack((prev) => [...prev.slice(-49), { shapes, moves: entityMoves, overrides: entityOverrides }]);
     setRedoStack([]);
     setEntityMoves(next);
+  };
+  const commitEntityOverrides = (next: EntityOverrideMap) => {
+    setUndoStack((prev) => [...prev.slice(-49), { shapes, moves: entityMoves, overrides: entityOverrides }]);
+    setRedoStack([]);
+    setEntityOverrides(next);
   };
   const undoShapes = () => {
     const prev = undoStack[undoStack.length - 1];
     if (!prev) return;
     setUndoStack(undoStack.slice(0, -1));
-    setRedoStack((r) => [...r, { shapes, moves: entityMoves }]);
+    setRedoStack((r) => [...r, { shapes, moves: entityMoves, overrides: entityOverrides }]);
     setShapes(prev.shapes);
     setEntityMoves(prev.moves);
+    setEntityOverrides(prev.overrides);
   };
   const redoShapes = () => {
     const next = redoStack[redoStack.length - 1];
     if (!next) return;
     setRedoStack(redoStack.slice(0, -1));
-    setUndoStack((u) => [...u, { shapes, moves: entityMoves }]);
+    setUndoStack((u) => [...u, { shapes, moves: entityMoves, overrides: entityOverrides }]);
     setShapes(next.shapes);
     setEntityMoves(next.moves);
+    setEntityOverrides(next.overrides);
   };
   const finishShape = (kind: DrawKind, pts: { e: number; n: number }[]) => {
     if (kind === "text") {
@@ -1721,6 +1748,21 @@ export function DxfScreen({
     setEntityMove(selectedEntityIndex, 0, 0);
     setToolMsg(t3(L("أُعيد العنصر إلى موضعه الأصلي", "Entité remise à sa place d'origine", "Entity returned to its original position")));
   };
+  const selectedEntityOverride = selectedEntityIndex !== null
+    ? entityOverrides[entityMoveKey(space, selectedEntityIndex)] : undefined;
+  const setSelectedOverride = (patch: Partial<EntityOverride>) => {
+    if (selectedEntityIndex === null) return;
+    const raw = rawShownEntities[selectedEntityIndex];
+    if (!raw) return;
+    const key = entityMoveKey(space, selectedEntityIndex);
+    const next = { ...entityOverrides, [key]: { ...entityOverrides[key], fp: entityFingerprint(raw), ...patch } };
+    commitEntityOverrides(next);
+  };
+  const deleteSelectedEntity = () => {
+    setSelectedOverride({ deleted: true });
+    setToolMsg(t3(L("حُذف العنصر من العرض (تراجع متاح، الملف الأصلي لم يُمسّ)", "Entité supprimée de la vue (annulable, fichier intact)", "Entity deleted from view (undoable, original file untouched)")));
+  };
+  const restoreSelectedEntity = () => setSelectedOverride({ deleted: false });
   const exportEditedDxf = () => {
     if (!drawing) return;
     const base = fileName.replace(/\.(dxf|dwg)$/i, "") || "topox";
@@ -1734,12 +1776,12 @@ export function DxfScreen({
       : t3(L("صُدّر DXF المعدّل مع العناصر المنقولة", "DXF modifié exporté avec les entités déplacées", "Edited DXF exported with the moved entities")));
   };
   const editAction = (action: "move" | "copy" | "rotate" | "scale" | "mirror" | "delete") => {
-    // A selected source entity: Move nudges it, Delete returns it to
-    // its original place; the other ops stay markup-only for now.
+    // A selected source entity: Move nudges it, Delete removes it
+    // via the overlay (undoable, original file untouched).
     if (selectionKind === "entity" && selectedEntityIndex !== null) {
       if (action === "move") { moveSelectedEntityBy(view.w / 20, 0); return; }
-      if (action === "delete") { resetSelectedEntityMove(); return; }
-      setToolMsg(t3(L("للعنصر الأصلي: اسحبه للنقل، أو «حذف» لإعادته لمكانه", "Entité d'origine : glissez pour déplacer, Supprimer pour remettre en place", "Source entity: drag to move, Delete returns it to its place")));
+      if (action === "delete") { deleteSelectedEntity(); return; }
+      setToolMsg(t3(L("للعنصر الأصلي: اسحبه للنقل، واحذفه من الخصائص، وعدّل طبقته ولونه ونصه هناك", "Entité d'origine : glissez, supprimez et modifiez calque/couleur/texte dans Propriétés", "Source entity: drag to move; delete and edit layer/colour/text in Properties")));
       return;
     }
     if (!selectedShape) return;
@@ -2581,7 +2623,7 @@ ${all.join(", ")}`,
                 </label>
                 <span className="num min-w-0 flex-1 truncate text-sm font-bold">{fileName}</span>
                 <button type="button" aria-label={t3(L("حفظ", "Enregistrer", "Save"))}
-                  onClick={() => { saveMarkup(fileName, shapes); saveEntityMoves(fileName, entityMoves); saveAnnotations(fileName, { notes: pins, measurements: pinnedMeasurements, pdfPins }); setToolMsg(t3(L("حُفظت التعليقات والرسم والعناصر المنقولة على الجهاز", "Annotations et entités déplacées enregistrées", "Markup, notes and moved entities saved on device"))); }}
+                  onClick={() => { saveMarkup(fileName, shapes); saveEntityMoves(fileName, entityMoves); saveEntityOverrides(fileName, entityOverrides); saveAnnotations(fileName, { notes: pins, measurements: pinnedMeasurements, pdfPins }); setToolMsg(t3(L("حُفظت التعليقات والرسم والعناصر المنقولة على الجهاز", "Annotations et entités déplacées enregistrées", "Markup, notes and moved entities saved on device"))); }}
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
                   <Save size={18} aria-hidden />
                 </button>
@@ -2609,6 +2651,26 @@ ${all.join(", ")}`,
                   onClick={() => { setView(fitView(drawing, aspectRef.current)); setStrokeBoost((v) => v); setToolMsg("Regen ✓"); }}
                   className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95 sm:flex">
                   <RefreshCw size={18} aria-hidden />
+                </button>
+                <button type="button" aria-label={t3(L("قياس مسافة", "Mesurer une distance", "Measure distance"))}
+                  onClick={() => { setPanel("measure"); setMeasureMode("distance"); setMeasurePts([]); setDrawKind(null); }}
+                  className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95 sm:flex">
+                  <Ruler size={18} aria-hidden />
+                </button>
+                <button type="button" aria-label={t3(L("تصدير DXF المعدّل", "Exporter DXF modifié", "Export edited DXF"))}
+                  onClick={exportEditedDxf}
+                  className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95 sm:flex">
+                  <FileDown size={18} aria-hidden />
+                </button>
+                <button type="button" aria-label={t3(L("الطبقات والعناصر", "Calques et objets", "Layers and objects"))} aria-pressed={leftPanelOpen}
+                  onClick={() => setLeftPanelOpen((v) => !v)}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
+                  <PanelLeft size={18} aria-hidden />
+                </button>
+                <button type="button" aria-label={t3(L("الخصائص", "Propriétés", "Properties"))} aria-pressed={rightPanelOpen}
+                  onClick={() => setRightPanelOpen((v) => !v)}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
+                  <SlidersHorizontal size={18} aria-hidden />
                 </button>
                 <button type="button" aria-label={t3(L("المزيد", "Plus", "More"))} aria-expanded={overflowOpen}
                   onClick={() => setOverflowOpen((v) => !v)}
@@ -2727,7 +2789,7 @@ ${all.join(", ")}`,
                           setSelectionKind("shape");
                           dragShapeRef.current = { id: hit.id, startE: pt.e, startN: pt.n, orig: hit.points, before: shapes };
                         } else {
-                          const entityHit = hitTestEntity(shownEntities, bboxes, pt, tol, hidden);
+                          const entityHit = hitTestEntity(shownEntities, bboxes, pt, tol, effectiveHidden);
                           if (entityHit && (moveEntityMode || panel === "edit"
                             || selectedEntityIndex === entityHit.index)) {
                             const cur = entityMoves[entityMoveKey(space, entityHit.index)];
@@ -2737,7 +2799,7 @@ ${all.join(", ")}`,
                               index: entityHit.index, startE: pt.e, startN: pt.n,
                               origDe: cur?.de ?? 0, origDn: cur?.dn ?? 0,
                               de: cur?.de ?? 0, dn: cur?.dn ?? 0,
-                              before: { shapes, moves: entityMoves },
+                              before: { shapes, moves: entityMoves, overrides: entityOverrides },
                             };
                             setEntityDrag({ index: entityHit.index, de: 0, dn: 0 });
                           } else if (entityHit) {
@@ -2845,7 +2907,7 @@ ${all.join(", ")}`,
                       }
                     }
                     if (dragShapeRef.current && pointersRef.current.size === 1) {
-                      setUndoStack((prev) => [...prev.slice(-49), { shapes: dragShapeRef.current!.before, moves: entityMoves }]);
+                      setUndoStack((prev) => [...prev.slice(-49), { shapes: dragShapeRef.current!.before, moves: entityMoves, overrides: entityOverrides }]);
                       setRedoStack([]);
                       dragShapeRef.current = null;
                     }
@@ -2913,7 +2975,7 @@ ${all.join(", ")}`,
                   bboxes={bboxes}
                   view={view}
                   aspect={aspect}
-                  hidden={hidden}
+                  hidden={effectiveHidden}
                   layerColor={layerColor}
                   layerLinetype={layerLinetype}
                   prefs={prefs}
@@ -3190,7 +3252,7 @@ ${all.join(", ")}`,
                         bboxes={bboxes}
                         view={{ cx: lastPt.e, cy: lastPt.n, w: mw }}
                         aspect={1}
-                        hidden={hidden}
+                        hidden={effectiveHidden}
                         layerColor={layerColor}
                         layerLinetype={layerLinetype}
                         prefs={prefs}
@@ -3324,6 +3386,175 @@ ${all.join(", ")}`,
                   </div>
                 )}
               </div>
+
+              <LeftWorkspacePanel
+                open={leftPanelOpen}
+                onClose={() => setLeftPanelOpen(false)}
+                layers={drawing.layers.map((l) => ({
+                  name: l.name, count: l.count,
+                  color: layerColor.get(l.name) ?? markupColor,
+                  hidden: hidden.has(l.name),
+                }))}
+                currentLayer={currentLayer}
+                onSelectLayer={setCurrentLayer}
+                onToggleLayer={(name) => setHidden((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(name)) next.delete(name); else next.add(name);
+                  return next;
+                })}
+                objects={shownEntities
+                  .map((entity, index) => ({ entity, index }))
+                  .filter(({ entity }) => !isDeletedEntity(entity))
+                  .slice(0, 300)
+                  .map(({ entity, index }) => ({
+                    index,
+                    label: entity.kind === "text" ? entity.text : entityKindLabel(entity),
+                    layer: entity.layer,
+                  }))}
+                objectTotal={shownEntities.filter((e) => !isDeletedEntity(e)).length}
+                selectedIndex={selectionKind === "entity" ? selectedEntityIndex : null}
+                onSelectObject={(index) => {
+                  setSelectedEntityIndex(index);
+                  setSelectionKind("entity");
+                  const entity = shownEntities[index];
+                  if (entity) {
+                    const a = entityAnchor(entity);
+                    setView((v) => ({ ...v, cx: a.e, cy: a.n }));
+                  }
+                  if (window.innerWidth < 1024) setLeftPanelOpen(false);
+                }}
+                files={[
+                  { name: fileName, meta: space, current: true },
+                  ...recent.filter((r) => r.name !== fileName).map((r) => ({
+                    name: r.name, meta: `${formatMb(r.size)} MB`, current: false,
+                  })),
+                  ...library.filter((i) => /\.(dwg|dxf)$/i.test(i.name) && i.name !== fileName
+                    && !recent.some((r) => r.name === i.name)).map((i) => ({
+                    name: i.name, meta: t3(L("المكتبة", "Bibliothèque", "Library")), current: false,
+                  })),
+                ]}
+                onOpenFile={(name) => {
+                  const entry = recent.find((r) => r.name === name);
+                  const item = library.find((i) => i.name === name);
+                  setLeftPanelOpen(false);
+                  void reopenRecent(entry ?? { name, size: item?.sizeBytes ?? 0, at: item?.createdAt ?? new Date().toISOString(), libraryId: item?.id });
+                }}
+              />
+              <RightPropertiesPanel
+                open={rightPanelOpen}
+                onClose={() => setRightPanelOpen(false)}
+                title={t3(L("الخصائص", "Propriétés", "Properties"))}
+              >
+                {selectionKind === "entity" && selectedEntity ? (
+                  <div className="space-y-3 text-sm">
+                    <p className="font-black">{entityKindLabel(selectedEntity)}
+                      <span className="num ms-2 text-xs text-white/50">#{selectedEntityIndex !== null ? selectedEntityIndex + 1 : ""}</span>
+                    </p>
+                    <p className="num text-white/80">
+                      E {fmt(entityAnchor(selectedEntity).e, dec)} · N {fmt(entityAnchor(selectedEntity).n, dec)}
+                    </p>
+                    {entityDimensions(selectedEntity).map((d) => (
+                      <p key={d.label} className="num flex justify-between text-white/80">
+                        <span>{d.label}</span><span>{fmt(d.value, dec)}</span>
+                      </p>
+                    ))}
+                    {selectedEntityMove && (
+                      <p className="num text-white/80">ΔE {fmt(selectedEntityMove.de, 2)} · ΔN {fmt(selectedEntityMove.dn, 2)}</p>
+                    )}
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-bold text-white/60">{t3(L("الطبقة", "Calque", "Layer"))}</span>
+                      <select aria-label={t3(L("الطبقة", "Calque", "Layer"))}
+                        value={isDeletedEntity(selectedEntity) ? (selectedEntityOverride?.layer ?? rawShownEntities[selectedEntityIndex ?? 0]?.layer ?? "0") : selectedEntity.layer}
+                        onChange={(e) => setSelectedOverride({ layer: e.target.value })}
+                        className="h-11 w-full rounded-xl border border-white/20 bg-black px-2 text-white">
+                        {[...new Set([...drawing.layers.map((l) => l.name), ...customLayers])].map((name) => (
+                          <option key={name} value={name}>{name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <span className="flex-1 text-xs font-bold text-white/60">{t3(L("اللون", "Couleur", "Color"))}</span>
+                      <input type="color" aria-label={t3(L("اللون", "Couleur", "Color"))}
+                        value={selectedEntity.trueColor ?? "#f5c400"}
+                        onChange={(e) => setSelectedOverride({ trueColor: e.target.value })}
+                        className="h-10 w-16 rounded-lg bg-black" />
+                    </label>
+                    {selectedEntity.kind === "text" && (
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-bold text-white/60">{t3(L("النص", "Texte", "Text"))}</span>
+                        <input aria-label={t3(L("النص", "Texte", "Text"))} value={selectedEntity.text}
+                          onChange={(e) => setSelectedOverride({ text: e.target.value })}
+                          className="h-11 w-full rounded-xl border border-white/20 bg-black px-2 text-white" />
+                      </label>
+                    )}
+                    <div className="flex flex-wrap gap-1.5">
+                      <button type="button" onClick={() => setMoveEntityMode(true)}
+                        className="rounded-full bg-white/10 px-3 py-2 text-xs font-bold active:scale-95">
+                        {t3(L("نقل بالسحب", "Déplacer", "Move by drag"))}
+                      </button>
+                      {selectedEntityMove && (
+                        <button type="button" onClick={resetSelectedEntityMove}
+                          className="rounded-full bg-white/10 px-3 py-2 text-xs font-bold active:scale-95">
+                          {t3(L("إعادة لمكانه", "Remettre en place", "Reset position"))}
+                        </button>
+                      )}
+                      {isDeletedEntity(selectedEntity) ? (
+                        <button type="button" onClick={restoreSelectedEntity}
+                          className="rounded-full bg-[var(--accent)] px-3 py-2 text-xs font-black text-[var(--on-accent)] active:scale-95">
+                          {t3(L("استعادة", "Restaurer", "Restore"))}
+                        </button>
+                      ) : (
+                        <button type="button" onClick={deleteSelectedEntity}
+                          className="rounded-full bg-[#dc2626] px-3 py-2 text-xs font-black text-white active:scale-95">
+                          {t3(L("حذف العنصر", "Supprimer l'entité", "Delete entity"))}
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs text-white/50">
+                      {t3(L("التعديلات طبقة فوق الملف الأصلي الذي لا يُمسّ، وتظهر في DXF المعدّل المصدَّر.", "Modifications en surcouche ; fichier d'origine intact, export DXF modifié inclus.", "Edits are an overlay; original file untouched, included in edited DXF export."))}
+                    </p>
+                  </div>
+                ) : selectionKind === "shape" && selectedShape ? (
+                  <div className="space-y-3 text-sm">
+                    <p className="font-black">{selectedShape.kind}</p>
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-bold text-white/60">{t3(L("الطبقة", "Calque", "Layer"))}</span>
+                      <select aria-label={t3(L("الطبقة", "Calque", "Layer"))} value={selectedShape.layer ?? currentLayer}
+                        onChange={(e) => commitShapes(shapes.map((sh) => sh.id === selectedShape.id ? { ...sh, layer: e.target.value } : sh))}
+                        className="h-11 w-full rounded-xl border border-white/20 bg-black px-2 text-white">
+                        {[...new Set([...drawing.layers.map((l) => l.name), ...customLayers])].map((name) => (
+                          <option key={name} value={name}>{name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <span className="flex-1 text-xs font-bold text-white/60">{t3(L("اللون", "Couleur", "Color"))}</span>
+                      <input type="color" aria-label={t3(L("اللون", "Couleur", "Color"))}
+                        value={selectedShape.color ?? markupColor}
+                        onChange={(e) => commitShapes(shapes.map((sh) => sh.id === selectedShape.id ? { ...sh, color: e.target.value } : sh))}
+                        className="h-10 w-16 rounded-lg bg-black" />
+                    </label>
+                    {selectedShape.text !== undefined && (
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-bold text-white/60">{t3(L("النص", "Texte", "Text"))}</span>
+                        <input aria-label={t3(L("النص", "Texte", "Text"))} value={selectedShape.text}
+                          onChange={(e) => commitShapes(shapes.map((sh) => sh.id === selectedShape.id ? { ...sh, text: e.target.value } : sh))}
+                          className="h-11 w-full rounded-xl border border-white/20 bg-black px-2 text-white" />
+                      </label>
+                    )}
+                    <button type="button" onClick={() => editAction("delete")}
+                      className="rounded-full bg-[#dc2626] px-3 py-2 text-xs font-black text-white active:scale-95">
+                      {t3(L("حذف", "Supprimer", "Delete"))}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2 text-sm text-white/80">
+                    <p className="num font-bold text-white">{fileName}</p>
+                    <p className="num">{drawing.totalEntities} {t3(L("عنصر", "entités", "entities"))} · {drawing.layers.length} {t("الطبقات")}{unitsLabel ? ` · ${unitsLabel}` : ""}</p>
+                    <p>{t3(L("اضغط أي خط أو نص أو عنصر في الرسم لتحديد خصائصه وتعديلها.", "Touchez une entité du dessin pour ses propriétés.", "Tap any line, text or entity in the drawing for its properties."))}</p>
+                  </div>
+                )}
+              </RightPropertiesPanel>
               {/* FastView-style bottom tabs + horizontal sub-tool strip,
                   overlaying the canvas; panels expand upward over it. */}
               <div className="absolute inset-x-0 bottom-0 z-30 bg-[#111]/95 text-white backdrop-blur" onPointerDown={(e) => e.stopPropagation()}>
@@ -3597,6 +3828,15 @@ ${all.join(", ")}`,
                     )}
                   </div>
                 )}
+                <WorkspaceStatusBar
+                  coords={`E ${fmt(picking?.e ?? view.cx, dec)} · N ${fmt(picking?.n ?? view.cy, dec)}`}
+                  tool={moveEntityMode
+                    ? t3(L("نقل عنصر", "Déplacer entité", "Move entity"))
+                    : drawKind ?? (measureMode !== "none" ? measureMode : panel ?? t3(L("تحديد/تحريك العرض", "Sélection/vue", "Select/pan")))}
+                  document={`${space} · ${visibleCount}/${drawing.totalEntities}`}
+                  progressPct={parsePct}
+                  busy={busy}
+                />
                 <nav aria-label={t3(L("أدوات المخطط", "Outils du plan", "Plan tools"))}
                   className="flex overflow-x-auto border-t border-white/10"
                   style={{

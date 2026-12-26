@@ -228,7 +228,7 @@ const num = (v: number) => Math.round(v * 1000) / 1000;
 export function generateEntitiesDxf(entities: DxfEntity[], units: number | null): string {
   const rows: [number, string | number][] = [];
   const add = (code: number, value: string | number) => rows.push([code, value]);
-  const layerNames = [...new Set(["0", ...entities.map((e) => e.layer)])];
+  const layerNames = [...new Set(["0", ...entities.filter((e) => e.layer !== DELETED_LAYER).map((e) => e.layer)])];
 
   add(0, "SECTION"); add(2, "HEADER");
   add(9, "$ACADVER"); add(1, "AC1015");
@@ -255,6 +255,7 @@ export function generateEntitiesDxf(entities: DxfEntity[], units: number | null)
   };
 
   for (const entity of entities) {
+    if (entity.layer === DELETED_LAYER) continue;
     switch (entity.kind) {
       case "point":
         add(0, "POINT"); common(entity);
@@ -294,4 +295,91 @@ export function generateEntitiesDxf(entities: DxfEntity[], units: number | null)
   }
   add(0, "ENDSEC"); add(0, "EOF");
   return rows.map(([c, v]) => `${c}\n${v}`).join("\n") + "\n";
+}
+
+// ----- Property / delete overlay (same honesty model as moves) -----
+// Source entities can be deleted from the workspace view, moved to
+// another layer, recoloured, or (text) reworded. All of it is an
+// overlay keyed+fingerprinted like moves: original bytes untouched,
+// undoable, persisted per file, and reflected in edited-DXF export.
+export const DELETED_LAYER = "__topox_deleted__";
+export interface EntityOverride {
+  fp: string;
+  deleted?: boolean;
+  layer?: string;
+  trueColor?: string;
+  text?: string;
+}
+export type EntityOverrideMap = Record<string, EntityOverride>;
+
+export function parseEntityOverrides(value: unknown): EntityOverrideMap {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: EntityOverrideMap = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!raw || typeof raw !== "object") continue;
+    const o = raw as Partial<EntityOverride>;
+    if (typeof o.fp !== "string" || o.fp.length > 500) continue;
+    const clean: EntityOverride = { fp: o.fp };
+    if (o.deleted === true) clean.deleted = true;
+    if (typeof o.layer === "string" && o.layer.length <= 255) clean.layer = o.layer;
+    if (typeof o.trueColor === "string" && /^#[0-9a-fA-F]{6}$/.test(o.trueColor)) clean.trueColor = o.trueColor;
+    if (typeof o.text === "string" && o.text.length <= 2000) clean.text = o.text;
+    if (clean.deleted || clean.layer !== undefined || clean.trueColor || clean.text !== undefined) out[key] = clean;
+    if (Object.keys(out).length >= 5000) break;
+  }
+  return out;
+}
+
+/** Apply overrides, preserving indices (deleted -> DELETED_LAYER). */
+export function applyEntityOverrides(
+  entities: DxfEntity[], overrides: EntityOverrideMap, space: string,
+  rawEntities?: DxfEntity[],
+): DxfEntity[] {
+  if (Object.keys(overrides).length === 0) return entities;
+  return entities.map((entity, index) => {
+    const o = overrides[entityMoveKey(space, index)];
+    const raw = rawEntities?.[index] ?? entity;
+    if (!o || o.fp !== entityFingerprint(raw)) return entity;
+    if (o.deleted) return { ...entity, layer: DELETED_LAYER };
+    let next: DxfEntity = entity;
+    if (o.layer !== undefined || o.trueColor) {
+      next = { ...next, layer: o.layer ?? next.layer, trueColor: o.trueColor ?? next.trueColor, color: o.trueColor ? null : next.color };
+    }
+    if (o.text !== undefined && next.kind === "text") next = { ...next, text: o.text };
+    return next;
+  });
+}
+
+export const isDeletedEntity = (entity: DxfEntity) => entity.layer === DELETED_LAYER;
+
+/** Geometry summary for the properties panel (real dimensions). */
+export function entityDimensions(entity: DxfEntity): { label: string; value: number }[] {
+  switch (entity.kind) {
+    case "circle": return [{ label: "R", value: entity.r }, { label: "⌀", value: entity.r * 2 }];
+    case "arc": {
+      let sweep = (entity.end - entity.start) % 360; if (sweep < 0) sweep += 360;
+      return [{ label: "R", value: entity.r }, { label: "arc°", value: sweep }, { label: "arc", value: entity.r * sweep * Math.PI / 180 }];
+    }
+    case "text": return [{ label: "h", value: entity.height }, { label: "rot°", value: entity.rotation }];
+    case "point": return entity.z !== null ? [{ label: "Z", value: entity.z }] : [];
+    case "polyline":
+    case "image": {
+      let len = 0;
+      const seg = entity.kind === "image" || entity.closed ? entity.pts.length : entity.pts.length - 1;
+      for (let i = 0; i < seg; i++) {
+        const a = entity.pts[i]!, b = entity.pts[(i + 1) % entity.pts.length]!;
+        len += Math.hypot(b.e - a.e, b.n - a.n);
+      }
+      return [{ label: "L", value: len }, { label: "pts", value: entity.pts.length }];
+    }
+  }
+}
+
+export function entityAnchor(entity: DxfEntity): { e: number; n: number } {
+  if (entity.kind === "polyline" || entity.kind === "image") {
+    if (!entity.pts.length) return { e: 0, n: 0 };
+    const s = entity.pts.reduce((a, p) => ({ e: a.e + p.e, n: a.n + p.n }), { e: 0, n: 0 });
+    return { e: s.e / entity.pts.length, n: s.n / entity.pts.length };
+  }
+  return { e: entity.e, n: entity.n };
 }
