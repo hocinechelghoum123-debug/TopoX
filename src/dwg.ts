@@ -1,9 +1,12 @@
 // DWG → DXF conversion, fully in-browser via LibreDWG compiled to
-// WebAssembly (@mlightcad/libredwg-web, GPL-3.0). The emscripten glue
-// contains Function(), which the artifact's closed-bundle build rejects,
-// so the pinned library + its ~8 MB wasm binary are lazy-loaded from a
-// CDN only when the DWG screen opens — the app itself stays light and
-// the first conversion needs a connection. The DWG file never leaves
+// WebAssembly (@mlightcad/libredwg-web, GPL-3.0). The engine JavaScript
+// is self-hosted same-origin under public/engine/ and the conversion
+// worker is a real same-origin module worker (dwg-worker.ts): WebKit
+// refuses blob: workers / blob: module scripts under the production
+// CSP, which broke engine loading on iPhone on 2026-12-26. Only the
+// ~8 MB wasm binary is fetched (SHA-384-verified, see dwgEngine.ts)
+// when the DWG screen opens — the app itself stays light and the first
+// conversion needs a connection. The DWG file never leaves
 // the device: conversion runs locally and the resulting DXF bytes are
 // handed straight to the existing DXF reader.
 //
@@ -23,50 +26,21 @@
 //
 // Huge converted DXF (the BENCHMARKS MRU case: 26 MB DWG -> 221 MB
 // DXF) is parsed INSIDE the worker with the streaming huge parser
-// (dxf/hugeParse.ts, serialised into the worker source below): the
+// (dxf/hugeParse.ts, imported by dwg-worker.ts): the
 // DXF bytes never cross to the main thread, only the capped drawing
 // summary does, with progress % and cancel (terminate + reload).
 // The worker keeps the DXF bytes so «تنزيل DXF» can hand back a Blob
 // without a main-thread string/bytes copy.
 import type { DxfDrawing } from "./dxf";
 import {
-  HUGE_DXF_BYTES, HugeParseError, parseDxfHuge, parseDxfHugeCore,
+  HUGE_DXF_BYTES, HugeParseError, parseDxfHuge,
 } from "./dxf/hugeParse";
+import {
+  ENGINE_LOAD_TIMEOUT_MS, loadLibreDwg,
+  type DwgLog, type LibreDwgLike,
+} from "./dwgEngine";
 
 export { HUGE_DXF_BYTES };
-
-const LIBREDWG_BASES = [
-  "https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.10.0",
-  "https://unpkg.com/@mlightcad/libredwg-web@0.10.0",
-];
-// SHA-384 of the pinned 0.10.0 files (verified identical on both
-// mirrors, 2026-12-25). Dynamic import() has no SRI attribute, so the
-// bytes are fetched, hash-checked, and only then executed — a CDN
-// compromise cannot silently swap the converter code or wasm.
-const LIBREDWG_SHA384 = {
-  dist: "gxXaeMArh2awp3ZaKe6mVmOs1sM0D1JJNgX0M6YBdLA7Ovh7kks7D6WMAWxjxLc9",
-  glue: "7RhzzQfrUqap2XtgVDJAEFy0GUojuuotZ8uqDGHi9e6gxev9VNoS8bKPfqaNe7dY",
-  wasm: "sJRENxbcwelFRVD5oVlhaWX+IvUm8f2o+67EcFjhH6ur3OPyHsFBsbpt4IUKdNJs",
-} as const;
-
-async function sha384Base64(bytes: ArrayBuffer): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-384", bytes);
-  let binary = "";
-  for (const byte of new Uint8Array(digest)) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-
-async function fetchVerified(
-  url: string, expectedSha384: string, signal: AbortSignal,
-): Promise<ArrayBuffer> {
-  const response = await fetch(url, { signal });
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
-  const bytes = await response.arrayBuffer();
-  if ((await sha384Base64(bytes)) !== expectedSha384) {
-    throw new Error(`integrity check failed for ${url}`);
-  }
-  return bytes;
-}
 
 export type DwgErrorCode =
   | "not-dwg"
@@ -150,102 +124,23 @@ function isSupported(tag: string): boolean {
   return Number.isFinite(num) && num >= 1012;
 }
 
-interface LibreDwgLike {
-  dwg_write_dxf: (fileContent: ArrayBuffer) => Uint8Array | null;
-}
-
-interface LibreDwgModule {
-  LibreDwg: {
-    createByWasmInstance: (instance: unknown) => LibreDwgLike;
-  };
-  createModule: (options: { wasmBinary: ArrayBuffer }) => Promise<unknown>;
-}
-
 /** Diagnostic step logger: the DWG screen shows these lines in its
  * «سجل التشخيص» panel (persisted, screenshot-able), so a failure on
  * the user's phone names the exact step that stopped instead of
  * silence. Messages are short technical English; the screen's own
  * steps are logged in the UI language. */
-export type DwgLog = (message: string) => void;
+export type { DwgLog } from "./dwgEngine";
 const noopLog: DwgLog = () => {};
 
 function errText(e: unknown): string {
   return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
 }
 
-const LOAD_TIMEOUT_MS = 45_000;
-
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms),
-    ),
-  ]);
-}
-
-function hostLabel(base: string): string {
-  return base.includes("jsdelivr") ? "jsDelivr" : "unpkg";
-}
-
-async function loadFromBase(base: string, log: DwgLog): Promise<LibreDwgLike> {
-  const host = hostLabel(base);
-  log(`engine(main): loading module + wasm from ${host}…`);
-  // AbortController so a hanging wasm download is actually cancelled
-  // (a bare Promise.race would leave it running and eating memory
-  // while the second mirror downloads in parallel).
-  const controller = new AbortController();
-  const abortTimer = setTimeout(() => controller.abort(), LOAD_TIMEOUT_MS);
-  try {
-    // Variable specifier: the bundler must not try to bundle the CDN
-    // module (see header note); the browser loads it at runtime.
-    const [distBytes, glueBytes, wasmBinary] = await withTimeout(Promise.all([
-      fetchVerified(`${base}/dist/libredwg-web.js`, LIBREDWG_SHA384.dist, controller.signal),
-      fetchVerified(`${base}/wasm/libredwg-web.js`, LIBREDWG_SHA384.glue, controller.signal),
-      fetchVerified(`${base}/wasm/libredwg-web.wasm`, LIBREDWG_SHA384.wasm, controller.signal),
-    ]), LOAD_TIMEOUT_MS, `${host} engine download`);
-    // dist imports the glue via a relative specifier; point it at the
-    // verified glue bytes (blob URL) so no unverified code executes.
-    const glueUrl = URL.createObjectURL(
-      new Blob([glueBytes], { type: "text/javascript" }));
-    const distSource = new TextDecoder().decode(distBytes)
-      .split("../wasm/libredwg-web.js").join(glueUrl);
-    const distUrl = URL.createObjectURL(
-      new Blob([distSource], { type: "text/javascript" }));
-    const mod = await withTimeout(
-      import(/* @vite-ignore */ distUrl) as Promise<LibreDwgModule>,
-      LOAD_TIMEOUT_MS, `${host} module`,
-    );
-    log(`engine(main): wasm downloaded (${formatMb(wasmBinary.byteLength)} MB), instantiating…`);
-    const instance = await withTimeout(
-      mod.createModule({ wasmBinary }), LOAD_TIMEOUT_MS, "wasm instantiate",
-    );
-    log(`engine(main): ready via ${host}`);
-    return mod.LibreDwg.createByWasmInstance(instance);
-  } catch (e) {
-    controller.abort();
-    throw e;
-  } finally {
-    clearTimeout(abortTimer);
-  }
-}
-
 let converterPromise: Promise<LibreDwgLike> | null = null;
 
 function loadConverter(log: DwgLog = noopLog): Promise<LibreDwgLike> {
   if (!converterPromise) {
-    converterPromise = (async () => {
-      let lastError: unknown = null;
-      for (const base of LIBREDWG_BASES) {
-        try {
-          return await loadFromBase(base, log);
-        } catch (e) {
-          lastError = e;
-          log(`engine(main): ${hostLabel(base)} failed — ${errText(e)}`);
-        }
-      }
-      throw lastError instanceof Error ? lastError : new Error("load-failed");
-    })();
+    converterPromise = loadLibreDwg("main", log);
     // A failed load (e.g. offline) must not poison later attempts.
     converterPromise.catch(() => {
       converterPromise = null;
@@ -288,207 +183,17 @@ function finishConversion(
 }
 
 // ----- Persistent worker (preferred path) -----
-// One worker, spawned and engine-loaded when the DWG screen opens, then
-// reused for every conversion: a single wasm instance instead of the
-// old preload-on-main-thread + second instance in a throwaway worker
+// One same-origin module worker (dwg-worker.ts, emitted by Vite and
+// precached), spawned and engine-loaded when the DWG screen opens,
+// then reused for every conversion: a single wasm instance instead of
+// preload-on-main-thread + a second instance in a throwaway worker
 // (double memory on a phone that may already be holding a 50 MB file).
-// The worker source is a plain string importing the same pinned CDN
-// module, so no bundling of the emscripten glue is involved. It posts
-// "ready" as soon as its script runs — proving blob workers are allowed
-// in this shell — before any file buffer is transferred, so a blocked
-// worker is detected while the buffer is still intact for the
+// It posts "ready" as soon as its script runs — proving workers are
+// allowed in this shell — before any file buffer is transferred, so a
+// blocked worker is detected while the buffer is still intact for the
 // main-thread fallback. Every step is logged to the diagnostic panel.
-const WORKER_SOURCE = `
-let converter = null;
-let loadPromise = null;
-let lastDxf = null;
-function log(message) { self.postMessage({ type: "log", message }); }
-function hostLabel(base) { return base.includes("jsdelivr") ? "jsDelivr" : "unpkg"; }
-function withTimeout(promise, ms, label) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error(label + " timed out after " + Math.round(ms / 1000) + "s")), ms)),
-  ]);
-}
-const SHA384 = ${JSON.stringify(LIBREDWG_SHA384)};
-async function sha384Base64(bytes) {
-  const digest = await crypto.subtle.digest("SHA-384", bytes);
-  let binary = "";
-  for (const byte of new Uint8Array(digest)) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-async function fetchVerified(url, expected, signal) {
-  const response = await fetch(url, { signal });
-  if (!response.ok) throw new Error("HTTP " + response.status + " for " + url);
-  const bytes = await response.arrayBuffer();
-  if ((await sha384Base64(bytes)) !== expected) {
-    throw new Error("integrity check failed for " + url);
-  }
-  return bytes;
-}
-async function loadFromBase(base) {
-  const host = hostLabel(base);
-  log("engine(worker): loading module + wasm from " + host + "…");
-  const controller = new AbortController();
-  const abortTimer = setTimeout(() => controller.abort(), ${LOAD_TIMEOUT_MS});
-  try {
-    const parts = await withTimeout(Promise.all([
-      fetchVerified(base + "/dist/libredwg-web.js", SHA384.dist, controller.signal),
-      fetchVerified(base + "/wasm/libredwg-web.js", SHA384.glue, controller.signal),
-      fetchVerified(base + "/wasm/libredwg-web.wasm", SHA384.wasm, controller.signal),
-    ]), ${LOAD_TIMEOUT_MS}, host + " engine download");
-    const glueUrl = URL.createObjectURL(new Blob([parts[1]], { type: "text/javascript" }));
-    const distSource = new TextDecoder().decode(parts[0])
-      .split("../wasm/libredwg-web.js").join(glueUrl);
-    const distUrl = URL.createObjectURL(new Blob([distSource], { type: "text/javascript" }));
-    const mod = await withTimeout(import(distUrl), ${LOAD_TIMEOUT_MS}, host + " module");
-    const bin = parts[2];
-    log("engine(worker): wasm downloaded (" + (Math.round(bin.byteLength / 104857.6) / 10) + " MB), instantiating…");
-    const inst = await withTimeout(mod.createModule({ wasmBinary: bin }), ${LOAD_TIMEOUT_MS}, "wasm instantiate");
-    log("engine(worker): ready via " + host);
-    return mod.LibreDwg.createByWasmInstance(inst);
-  } catch (e) {
-    controller.abort();
-    throw e;
-  } finally {
-    clearTimeout(abortTimer);
-  }
-}
-function load(bases) {
-  if (converter) return Promise.resolve(converter);
-  if (loadPromise) return loadPromise;
-  loadPromise = (async () => {
-    let last = null;
-    for (const base of bases) {
-      try {
-        converter = await loadFromBase(base);
-        return converter;
-      } catch (e) {
-        last = e;
-        log("engine(worker): " + hostLabel(base) + " failed — " + (e && e.name ? e.name + ": " + e.message : String(e)));
-      }
-    }
-    loadPromise = null;
-    throw last || new Error("load-failed");
-  })();
-  return loadPromise;
-}
-function parseErrorCode(err) {
-  const msg = err && err.message ? err.message : String(err);
-  if (msg === "dxf-binary") return "binary";
-  if (msg === "dxf-invalid") return "invalid";
-  if (msg === "dxf-cancelled") return "cancelled";
-  return "invalid";
-}
-async function parseHugeInWorker(bytes, keepForDownload) {
-  const sizeMb = Math.round(bytes.length / 104857.6) / 10;
-  log("parse(worker): streaming parse of " + sizeMb + " MB DXF inside worker…");
-  self.postMessage({ type: "stage", stage: "parsing", dxfSize: bytes.length });
-  try {
-    const drawing = await parseDxfHugeCore(bytes, {
-      onProgress: (pct) => self.postMessage({ type: "parse-progress", pct }),
-    });
-    log("parse(worker): done — entities=" + drawing.totalEntities
-      + " rendered=" + drawing.entities.length
-      + " points=" + (drawing.totalPoints ?? drawing.collectedPoints.length)
-      + " layers=" + drawing.layers.length
-      + (drawing.degraded && drawing.degraded.length ? " degraded=" + drawing.degraded.join(",") : ""));
-    self.postMessage({
-      type: "done-parsed", drawing, dxfSize: bytes.length,
-      workerHeldDxf: !!keepForDownload,
-    });
-  } catch (err) {
-    log("parse(worker): failed — " + (err && err.message ? err.message : String(err)));
-    self.postMessage({
-      type: "parse-error", code: parseErrorCode(err),
-      dxfSize: bytes.length, workerHeldDxf: !!keepForDownload,
-      message: err && err.name ? err.name + ": " + err.message : String(err),
-    });
-  }
-}
-self.onmessage = async (e) => {
-  const data = e.data || {};
-  if (data.type === "preload") {
-    try {
-      await load(data.bases);
-      self.postMessage({ type: "engine-ready" });
-    } catch (err) {
-      self.postMessage({
-        type: "engine-error",
-        message: err && err.name ? err.name + ": " + err.message : String(err),
-      });
-    }
-    return;
-  }
-  if (data.type === "parse-dxf") {
-    const bytes = new Uint8Array(data.buffer);
-    await parseHugeInWorker(bytes, false);
-    return;
-  }
-  if (data.type === "download-dxf") {
-    if (lastDxf) {
-      try {
-        const blob = new Blob([lastDxf], { type: "application/dxf" });
-        self.postMessage({ type: "dxf-blob", blob });
-      } catch (err) {
-        self.postMessage({
-          type: "dxf-blob-error",
-          message: err && err.message ? err.message : String(err),
-        });
-      }
-    } else {
-      self.postMessage({ type: "dxf-blob-error", message: "no converted DXF held in worker" });
-    }
-    return;
-  }
-  if (data.type === "clear-dxf") {
-    lastDxf = null;
-    return;
-  }
-  if (data.type === "convert") {
-    let stage = "loading";
-    try {
-      const conv = await load(data.bases);
-      stage = "converting";
-      self.postMessage({ type: "stage", stage: "converting" });
-      const out = conv.dwg_write_dxf(data.buffer);
-      if (!out || out.length === 0) {
-        self.postMessage({ type: "error", code: "corrupt", stage });
-        return;
-      }
-      const bytes = out instanceof Uint8Array ? out : new Uint8Array(out);
-      if (data.parseHuge && bytes.length > data.hugeThreshold) {
-        // Never transfer a huge DXF to the main thread (iOS kills the
-        // page parsing it there): parse here, keep bytes for download.
-        lastDxf = bytes;
-        log("convert(worker): DXF " + (Math.round(bytes.length / 104857.6) / 10)
-          + " MB — huge, parsing in worker, bytes stay in worker");
-        await parseHugeInWorker(bytes, true);
-        return;
-      }
-      lastDxf = null;
-      self.postMessage({ type: "done", bytes }, [bytes.buffer]);
-    } catch (err) {
-      self.postMessage({
-        type: "error",
-        code: err instanceof RangeError ? "too-large"
-          : stage === "converting" ? "corrupt" : "load-failed",
-        stage,
-        message: err && err.name ? err.name + ": " + err.message : String(err),
-      });
-    }
-  }
-};
-self.postMessage({ type: "ready" });
-` + "\nconst parseDxfHugeCore = (" + parseDxfHugeCore.toString() + ");\n";
-// The assignment above matters: the bundler/minifier renames the
-// function declaration, so embedding its bare toString() would leave
-// the worker calling a name that no longer exists.
-
 interface WorkerSession {
   worker: Worker;
-  url: string;
   engineReady: boolean;
 }
 
@@ -528,7 +233,6 @@ function dropWorkerSession(reason: string): void {
   if (workerSession) {
     workerLog(`engine(worker): session dropped (${reason})`);
     workerSession.worker.terminate();
-    URL.revokeObjectURL(workerSession.url);
     workerSession = null;
   }
   workerStartPromise = null;
@@ -627,24 +331,24 @@ function startWorkerSession(log: DwgLog): Promise<WorkerSession | null> {
   workerLog = log;
   if (workerSession) return Promise.resolve(workerSession);
   if (workerStartPromise) return workerStartPromise;
-  if (typeof Worker === "undefined" || typeof Blob === "undefined") {
-    log("engine(worker): Worker/Blob unavailable in this shell");
+  if (typeof Worker === "undefined") {
+    log("engine(worker): Worker unavailable in this shell");
     return Promise.resolve(null);
   }
   workerStartPromise = (async (): Promise<WorkerSession | null> => {
     let worker: Worker;
-    let url: string;
     try {
-      url = URL.createObjectURL(
-        new Blob([WORKER_SOURCE], { type: "text/javascript" }),
+      // Same-origin module worker chunk (worker-src 'self'); never a
+      // blob: worker — WebKit refuses those under a restrictive CSP.
+      worker = new Worker(
+        new URL("./dwg-worker.ts", import.meta.url), { type: "module" },
       );
-      worker = new Worker(url, { type: "module" });
     } catch (e) {
       log(`engine(worker): creation blocked — ${errText(e)}`);
       workerStartPromise = null;
       return null;
     }
-    const session: WorkerSession = { worker, url, engineReady: false };
+    const session: WorkerSession = { worker, engineReady: false };
     const scriptReady = await new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => resolve(false), 8_000);
       worker.onmessage = (e: MessageEvent) => {
@@ -661,7 +365,6 @@ function startWorkerSession(log: DwgLog): Promise<WorkerSession | null> {
     if (!scriptReady) {
       log("engine(worker): unavailable — worker script did not start within 8s (blocked by shell/CSP?)");
       worker.terminate();
-      URL.revokeObjectURL(url);
       workerStartPromise = null;
       return null;
     }
@@ -708,13 +411,13 @@ async function ensureEngineWorker(
   const ok = await new Promise<{ ok: boolean; message?: string }>((resolve) => {
     const timer = setTimeout(
       () => resolve({ ok: false, message: "engine load timed out" }),
-      LOAD_TIMEOUT_MS * 2 + 20_000,
+      ENGINE_LOAD_TIMEOUT_MS * 2 + 20_000,
     );
     engineWaiter = (ready, message) => {
       clearTimeout(timer);
       resolve({ ok: ready, message });
     };
-    session.worker.postMessage({ type: "preload", bases: LIBREDWG_BASES });
+    session.worker.postMessage({ type: "preload" });
   });
   if (!ok.ok) {
     // Keep the session: huge-DXF parsing does not need the engine.
@@ -860,7 +563,7 @@ function convertInWorker(
   return runWorkerOp(
     session,
     {
-      type: "convert", buffer, bases: LIBREDWG_BASES,
+      type: "convert", buffer,
       parseHuge, hugeThreshold: HUGE_DXF_BYTES,
     },
     [buffer],

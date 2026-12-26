@@ -25,11 +25,9 @@
 //    main thread (worker unavailable) it yields periodically so the
 //    progress UI paints and Cancel works.
 //
-// parseDxfHugeCore MUST stay self-contained: no imports, no closure
-// over module scope, only globals (TextDecoder, Math, Map…). dwg.ts
-// embeds `parseDxfHugeCore.toString()` in the worker; anything it
-// referenced from outside would break there. Type annotations are
-// fine (stripped before runtime).
+// parseDxfHugeCore stays self-contained (no imports, no closure over
+// module scope) so the worker bundle and the main-thread fallback run
+// exactly the same code.
 
 import type {
   CollectedPoint, DxfDrawing, DxfEntity, DxfLayer, DxfVertex,

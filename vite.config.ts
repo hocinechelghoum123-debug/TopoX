@@ -33,7 +33,9 @@ function topoxPwa(): Plugin {
       const precache = [
         "/", "/index.html", "/landing", "/manifest.webmanifest", "/favicon.svg", "/boot-watchdog.js",
         "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png",
-        "/apple-touch-icon.png", ...assets,
+        "/apple-touch-icon.png",
+        "/engine/dist/libredwg-web.js", "/engine/wasm/libredwg-web.js",
+        ...assets,
       ];
       // FNV-1a over the precache list: any asset change = new cache.
       let hash = 0x811c9dc5;

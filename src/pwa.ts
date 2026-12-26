@@ -16,7 +16,10 @@ export const ENGINES: EngineDef[] = [
   {
     id: "dwg",
     urls: [
-      "https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.10.0/dist/libredwg-web.js",
+      // Engine JS is self-hosted same-origin (precached); only the
+      // wasm binary comes from the pinned CDN (SHA-384-verified).
+      "/engine/dist/libredwg-web.js",
+      "/engine/wasm/libredwg-web.js",
       "https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.10.0/wasm/libredwg-web.wasm",
     ],
   },
