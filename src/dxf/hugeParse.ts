@@ -38,6 +38,8 @@ import type {
 export const HUGE_DXF_BYTES = 24 * 1024 * 1024;
 
 export interface HugeParseHooks {
+  /** Memory caps (see memoryProfile.ts); defaults are full fidelity. */
+  caps?: import("./memoryProfile").HugeParseCaps;
   /** Called as the scan advances (throttled to ~every 4 MB). */
   onProgress?: (pct: number, scannedBytes: number) => void;
   /** Main-thread fallback: yield so progress paints / cancel lands. */
@@ -73,22 +75,30 @@ export async function parseDxfHuge(
 export async function parseDxfHugeCore(
   bytes: Uint8Array,
   hooks?: {
+    caps?: {
+      geo: number; text: number; pointRender: number; collected: number;
+      vertexTotal: number; ptsPerPoly: number; blockEntities: number;
+      blockPairs: number; paper: number;
+    };
     onProgress?: (pct: number, scannedBytes: number) => void;
     yieldNow?: () => Promise<void>;
     isCancelled?: () => boolean;
   },
 ): Promise<DxfDrawing> {
   // ---- caps (memory contract) ----
-  const GEO_CAP = 24000; // rendered non-point, non-text entities
-  const TEXT_CAP = 3000; // rendered text entities (sample)
-  const POINT_RENDER_CAP = 5000;
-  const COLLECTED_CAP = 50000; // extracted points kept
-  const VERTEX_TOTAL_CAP = 200000; // rendered polyline vertices, total
-  const PTS_PER_POLY_CAP = 1024;
+  // Caps come from the caller's memory profile (constrained iOS /
+  // safe-after-crash are far lower); defaults = full fidelity.
+  const caps = hooks?.caps;
+  const GEO_CAP = caps?.geo ?? 24000;
+  const TEXT_CAP = caps?.text ?? 3000;
+  const POINT_RENDER_CAP = caps?.pointRender ?? 5000;
+  const COLLECTED_CAP = caps?.collected ?? 50000;
+  const VERTEX_TOTAL_CAP = caps?.vertexTotal ?? 200000;
+  const PTS_PER_POLY_CAP = caps?.ptsPerPoly ?? 1024;
   const PAIRS_PER_ENTITY_CAP = 60000;
-  const BLOCK_ENTITY_CAP = 30000; // stored block-definition entities
-  const BLOCK_PAIR_CAP = 600000; // stored block-definition pairs
-  const PAPER_RENDER_CAP = 3000;
+  const BLOCK_ENTITY_CAP = caps?.blockEntities ?? 30000;
+  const BLOCK_PAIR_CAP = caps?.blockPairs ?? 600000;
+  const PAPER_RENDER_CAP = caps?.paper ?? 3000;
   const MAX_DEPTH = 6;
 
   const degraded = new Set<string>();

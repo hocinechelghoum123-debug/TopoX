@@ -71,6 +71,10 @@ import {
   hitTestEntity, isDeletedEntity, translateEntity,
   type EntityMoveMap, type EntityOverride, type EntityOverrideMap,
 } from "./entityEdit";
+import {
+  armOpenAttempt, capsForProfile, clearOpenAttempt, consumeCrashLoopFlag,
+  detectMemoryProfile, type MemoryProfile,
+} from "./memoryProfile";
 
 
 const PALETTE = ["#0B5D3B", "#F5C400", "#16a34a", "#2563eb", "#dc2626", "#0891b2", "#c026d3", "#65a30d"];
@@ -168,6 +172,20 @@ export function DxfScreen({
   const t3 = useTri();
   const queryClient = useQueryClient();
   const [drawing, setDrawing] = useState<DxfDrawing | null>(null);
+  // Memory profile: iOS/low-memory devices parse huge files with far
+  // lower caps; a fresh open-attempt flag at mount means the previous
+  // session died mid-open (iOS memory kill) -> safe profile + notice.
+  const [crashLoopFile] = useState(() => consumeCrashLoopFlag());
+  const [memoryProfile] = useState<MemoryProfile>(() =>
+    detectMemoryProfile(
+      typeof navigator !== "undefined" ? navigator : {}, !!crashLoopFile,
+    ));
+  const hugeCaps = capsForProfile(memoryProfile);
+  const stableDrawTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (stableDrawTimerRef.current) clearTimeout(stableDrawTimerRef.current);
+    clearOpenAttempt();
+  }, []);
   const [fileName, setFileName] = useState("");
   const [error, setError] = useState("");
   const [parsingInfo, setParsingInfo] = useState<{ name: string; sizeMb: string | null } | null>(null);
@@ -301,6 +319,7 @@ export function DxfScreen({
   const cancelRef = useRef(false);
   const [converted, setConverted] = useState<{
     dwgName: string; dxfName: string; dxfBlob: Blob | null;
+    dxfStoredKey: string | null;
     workerHeld: boolean; dxfSize: number;
     versionLabel: string; via: "worker" | "main";
   } | null>(null);
@@ -508,9 +527,12 @@ export function DxfScreen({
     if (fileName) saveEntityOverrides(fileName, entityOverrides);
   }, [entityOverrides, fileName]);
 
+  // Extracted points feed only the Details sheet; building up to
+  // 50k point objects on open (next to the drawing) is retention
+  // the phone does not need until the user asks for them.
   const points = useMemo(
-    () => (drawing ? extractPoints(drawing, includeVertices) : []),
-    [drawing, includeVertices],
+    () => (drawing && showDetails ? extractPoints(drawing, includeVertices) : []),
+    [drawing, includeVertices, showDetails],
   );
   // Entities of the space being viewed: Model, or one Layout
   // (paper-space entities, filtered by their group-410 layout name
@@ -535,10 +557,11 @@ export function DxfScreen({
     () => new Set([...hidden, DELETED_LAYER]), [hidden],
   );
   // Blank-preview diagnostic inputs: what would actually be drawn.
-  const visibleCount = useMemo(
-    () => shownEntities.filter((e) => !effectiveHidden.has(e.layer)).length,
-    [shownEntities, effectiveHidden],
-  );
+  const visibleCount = useMemo(() => {
+    let n = 0;
+    for (const e of shownEntities) if (!effectiveHidden.has(e.layer)) n += 1;
+    return n;
+  }, [shownEntities, effectiveHidden]);
   const fitInfo = useMemo(
     () => (drawing ? robustFitBounds(drawing.entities) : null),
     [drawing],
@@ -580,11 +603,17 @@ export function DxfScreen({
   // Snap candidates by kind (settings → المؤشر والالتقاط): END/MID/CEN/
   // QUA/INT are static; PER/TAN/NEA depend on the cursor/last point and
   // are resolved in toPlan.
+  // Snap candidates are built only when a snapping tool is active:
+  // up to 30k point objects retained from open, for a tool the user
+  // may never pick, is exactly the retention that kills iOS tabs.
+  const snapActive = measureMode !== "none" || drawKind !== null
+    || panel === "measure" || panel === "draw" || panel === "dimension"
+    || panel === "annotation";
   const snapData = useMemo(() => {
     const points: { e: number; n: number; kind: string }[] = [];
     const segments: { a: { e: number; n: number }; b: { e: number; n: number } }[] = [];
     const circles: { e: number; n: number; r: number }[] = [];
-    if (!drawing) return { points, segments, circles };
+    if (!drawing || !snapActive) return { points, segments, circles };
     for (const entity of shownEntities) {
       if (effectiveHidden.has(entity.layer)) continue;
       if (entity.kind === "polyline") {
@@ -614,7 +643,7 @@ export function DxfScreen({
           );
         }
       }
-      if (points.length > 30000) break;
+      if (points.length > 12000) break;
     }
     if (prefs.snaps.INT) {
       const segs = segments.slice(0, 500);
@@ -630,13 +659,13 @@ export function DxfScreen({
           const u = ((s2.a.e - s1.a.e) * d1n - (s2.a.n - s1.a.n) * d1e) / denom;
           if (t > 0.001 && t < 0.999 && u > 0.001 && u < 0.999) {
             points.push({ e: s1.a.e + t * d1e, n: s1.a.n + t * d1n, kind: "INT" });
-            if (points.length > 30000) break outer;
+            if (points.length > 12000) break outer;
           }
         }
       }
     }
     return { points, segments, circles };
-  }, [drawing, shownEntities, effectiveHidden, prefs.snaps]);
+  }, [drawing, shownEntities, effectiveHidden, prefs.snaps, snapActive]);
 
   const textMatches = useMemo(() => {
     if (!drawing || layerQuery.trim().length < 2) return [];
@@ -775,6 +804,11 @@ export function DxfScreen({
       }
     }
     setNewName(name.replace(/\.(dxf|dwg)$/i, ""));
+    // Crash-loop guard: the open only counts as survived once the
+    // drawing has stayed up a few seconds; dying before that arms
+    // the safe profile for the next attempt.
+    if (stableDrawTimerRef.current) clearTimeout(stableDrawTimerRef.current);
+    stableDrawTimerRef.current = setTimeout(clearOpenAttempt, 4000);
   };
 
   const parseErrorMessage = (
@@ -820,6 +854,7 @@ export function DxfScreen({
           ? bytes.buffer as ArrayBuffer
           : bytes.slice().buffer as ArrayBuffer;
         const result = await parseDxfFileInWorker(buffer, {
+          caps: hugeCaps,
           log,
           onParseProgress: (pct) => setParsePct(pct),
           isCancelled: () => cancelRef.current,
@@ -894,6 +929,7 @@ export function DxfScreen({
       cancelRef.current = false;
       setParsePct(null);
       metaRef.current = { name: file.name, size: file.size };
+      armOpenAttempt(file.name, file.size);
       pendingStoreRef.current = { name: file.name, file, alreadyStored };
       setError("");
       setConverted(null);
@@ -964,6 +1000,8 @@ export function DxfScreen({
             reloadBuffer: () => withDeadline(file.arrayBuffer(), 180_000, "file re-read"),
             onParseProgress: (pct) => setParsePct(pct),
             isCancelled: () => cancelRef.current,
+            caps: hugeCaps,
+            storeKey: `converted-dxf/${file.name.replace(/\.dwg$/i, "")}.dxf`,
           },
         );
         log(`${t("اكتمل التحويل")}: DXF ${formatMb(result.dxfSize)} MB (${result.via === "worker" ? t("خيط منفصل") : t("الخيط الرئيسي")})`);
@@ -973,9 +1011,12 @@ export function DxfScreen({
           dxfName,
           // Huge DXF arrives as a Blob handle (worker recycled after
           // handing it over); smaller results arrive as bytes.
-          dxfBlob: result.dxfBlob ?? (result.dxfBytes
+          // Never wrap huge bytes in a retained Blob; huge results
+          // live in IndexedDB (dxfStoredKey) or are re-converted.
+          dxfBlob: result.dxfBlob ?? (result.dxfBytes && result.dxfBytes.length <= 8 * 1024 * 1024
             ? new Blob([result.dxfBytes as BlobPart], { type: "application/dxf" })
             : null),
+          dxfStoredKey: result.dxfStoredKey,
           workerHeld: result.workerHeldDxf,
           dxfSize: result.dxfSize,
           versionLabel: result.versionLabel,
@@ -1041,6 +1082,7 @@ export function DxfScreen({
 
   const cancelWork = () => {
     cancelRef.current = true;
+    clearOpenAttempt();
     log(t("أُلغي فتح الملف. يمكنك اختيار الملف مرة أخرى."));
     cancelCadWorkerWork(log);
   };
@@ -1089,7 +1131,8 @@ export function DxfScreen({
 
   const downloadConverted = async () => {
     if (!converted) return;
-    let blob = converted.dxfBlob;
+    let blob = converted.dxfBlob
+      ?? (converted.dxfStoredKey ? await getBlob(converted.dxfStoredKey) : null);
     if (!blob) {
       try {
         blob = await downloadWorkerDxf(log);
@@ -1119,7 +1162,9 @@ export function DxfScreen({
           { size: formatMb(converted.dxfSize) },
         ));
       }
-      const blob = converted.dxfBlob ?? await downloadWorkerDxf(log);
+      const blob = converted.dxfBlob
+        ?? (converted.dxfStoredKey ? await getBlob(converted.dxfStoredKey) : null)
+        ?? await downloadWorkerDxf(log);
       const bytes = new Uint8Array(await blob.arrayBuffer());
       return api.uploadLibraryFile({
         name: converted.dxfName,
@@ -2476,6 +2521,15 @@ ${all.join(", ")}`,
           </div>
         )}
 
+        {crashLoopFile && !drawing && (
+          <p role="status" className="mx-4 mt-3 rounded-xl bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+            {t3(L(
+              `توقّف فتح «${crashLoopFile.name}» في المرة السابقة (ذاكرة الهاتف)، لذا سيُفتح الآن بوضع آمن أخف: عناصر معروضة أقل، والملف الأصلي كما هو.`,
+              `L'ouverture de « ${crashLoopFile.name} » s'est arrêtée la fois précédente (mémoire du téléphone) ; il s'ouvrira en mode sûr allégé : moins d'éléments affichés, fichier original intact.`,
+              `Opening "${crashLoopFile.name}" stopped last time (phone memory), so it will now open in a lighter safe mode: fewer displayed elements, original file untouched.`,
+            ))}
+          </p>
+        )}
         {recentNotice && (
           <p role="status" className={`rounded-xl bg-[var(--accent)]/15 px-3 py-2 font-bold text-[var(--accent-ink)] ${drawing ? "order-2 mx-4 mt-4 shrink-0" : ""}`}>
             {recentNotice}

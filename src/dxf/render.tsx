@@ -130,7 +130,8 @@ function entityColor(
  * alive; small drawings keep full retina.
  */
 export function canvasDpr(entityCount: number, deviceDpr: number): number {
-  const cap = entityCount > 15000 ? 1.25 : entityCount > 6000 ? 1.5 : 2;
+  // Huge drawings: DPR 1 — the backing store is pure memory on iOS.
+  const cap = entityCount > 12000 ? 1 : entityCount > 6000 ? 1.25 : 2;
   return Math.min(cap, deviceDpr || 1);
 }
 

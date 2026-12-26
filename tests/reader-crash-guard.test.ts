@@ -15,9 +15,10 @@ describe("canvas DPR cap", () => {
   test("small drawings keep retina, dense drawings step down", () => {
     expect(canvasDpr(100, 3)).toBe(2);
     expect(canvasDpr(6000, 3)).toBe(2);
-    expect(canvasDpr(6001, 3)).toBe(1.5);
-    expect(canvasDpr(15000, 3)).toBe(1.5);
-    expect(canvasDpr(30000, 3)).toBe(1.25);
+    expect(canvasDpr(6001, 3)).toBe(1.25);
+    expect(canvasDpr(12000, 3)).toBe(1.25);
+    expect(canvasDpr(12001, 3)).toBe(1);
+    expect(canvasDpr(30000, 3)).toBe(1);
     expect(canvasDpr(30000, 1)).toBe(1);
     expect(canvasDpr(100, 0)).toBe(1);
   });

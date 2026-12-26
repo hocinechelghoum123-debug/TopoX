@@ -46,6 +46,7 @@ import { parseDxfBytes, type DxfDrawing } from "./dxf";
 import {
   HUGE_DXF_BYTES, HugeParseError, parseDxfHuge,
 } from "./dxf/hugeParse";
+import type { HugeParseCaps } from "./dxf/memoryProfile";
 import {
   ENGINE_LOAD_TIMEOUT_MS, loadLibreDwg,
   type DwgLog, type LibreDwgLike,
@@ -286,11 +287,15 @@ export type WorkerCadResult =
       /** Converted huge DXF as a Blob handle (download without a
        * main-thread bytes copy); null when the worker holds it. */
       dxfBlob: Blob | null;
+      /** Converted DXF stored in IndexedDB under this key (preferred:
+       * no 221 MB Blob retained on the main thread). */
+      dxfStoredKey: string | null;
     }
   | {
       kind: "parse-error"; code: "binary" | "invalid" | "cancelled";
       dxfSize: number; workerHeldDxf: boolean; message?: string;
       dxfBlob: Blob | null;
+      dxfStoredKey: string | null;
     };
 
 let workerSession: WorkerSession | null = null;
@@ -358,7 +363,7 @@ function handleWorkerMessage(session: WorkerSession, e: MessageEvent): void {
     type: string; stage?: string; code?: string; bytes?: Uint8Array;
     message?: string; pct?: number; drawing?: DxfDrawing;
     dxfSize?: number; workerHeldDxf?: boolean; blob?: Blob;
-    dxfBlob?: Blob | null;
+    dxfBlob?: Blob | null; dxfStoredKey?: string | null;
   };
   if (msg.type === "log" && msg.message) {
     workerLog(msg.message);
@@ -405,7 +410,7 @@ function handleWorkerMessage(session: WorkerSession, e: MessageEvent): void {
     settlePending({
       kind: "parsed", drawing: msg.drawing,
       dxfSize: msg.dxfSize ?? 0, workerHeldDxf: !!msg.workerHeldDxf,
-      dxfBlob: msg.dxfBlob ?? null,
+      dxfBlob: msg.dxfBlob ?? null, dxfStoredKey: msg.dxfStoredKey ?? null,
     });
     return;
   }
@@ -417,7 +422,7 @@ function handleWorkerMessage(session: WorkerSession, e: MessageEvent): void {
       dxfSize: msg.dxfSize ?? 0,
       workerHeldDxf: !!msg.workerHeldDxf,
       message: msg.message,
-      dxfBlob: msg.dxfBlob ?? null,
+      dxfBlob: msg.dxfBlob ?? null, dxfStoredKey: msg.dxfStoredKey ?? null,
     });
     return;
   }
@@ -670,6 +675,8 @@ function convertInWorker(
   onStage: ((stage: CadStage, dxfSize?: number) => void) | undefined,
   onParseProgress: ((pct: number) => void) | undefined,
   log: DwgLog,
+  caps?: HugeParseCaps,
+  storeKey?: string,
 ): Promise<WorkerCadResult> {
   // Generous but finite: a conversion (plus huge parse) that never
   // returns must end in an explicit message, not an endless spinner.
@@ -684,7 +691,7 @@ function convertInWorker(
       type: "convert", buffer,
       parseInWorker, hugeThreshold: HUGE_DXF_BYTES,
       workerParseThreshold: WORKER_PARSE_BYTES,
-      maxOutputBytes: MAX_DXF_OUTPUT_BYTES,
+      maxOutputBytes: MAX_DXF_OUTPUT_BYTES, caps, storeKey,
     },
     [buffer],
     {
@@ -706,6 +713,10 @@ export interface DwgConvertOptions {
   onParseProgress?: (pct: number) => void;
   /** Main-thread huge parse: cooperative cancel check. */
   isCancelled?: () => boolean;
+  /** Huge-parse memory caps for this device profile. */
+  caps?: HugeParseCaps;
+  /** IndexedDB key for the converted DXF (disk, not a retained Blob). */
+  storeKey?: string;
 }
 
 async function convertOnMain(
@@ -824,6 +835,8 @@ export interface DwgOpened {
    * handoff failed) — download via downloadWorkerDxf, and recycling
    * is deferred until then. */
   workerHeldDxf: boolean;
+  /** Converted DXF in IndexedDB under this key; download reads it back. */
+  dxfStoredKey: string | null;
   /** Huge-parse failure: drawing is null but the DXF may still be
    * downloadable (dxfBlob / workerHeldDxf / dxfBytes) — never silent. */
   parseError: "binary" | "invalid" | "cancelled" | null;
@@ -855,6 +868,7 @@ export async function convertDwgAndOpen(
     try {
       const result = await convertInWorker(
         session, buffer, tag, true, onStage, options.onParseProgress, log,
+        options.caps, options.storeKey,
       );
       if (result.kind === "bytes") {
         const conversion = finishConversion(result.bytes, tag, "worker");
@@ -865,7 +879,7 @@ export async function convertDwgAndOpen(
         return {
           ...base, drawing: null, dxfBytes: conversion.dxfBytes,
           dxfBlob: null, dxfSize: conversion.dxfBytes.length,
-          workerHeldDxf: false, parseError: null, via: "worker",
+          workerHeldDxf: false, dxfStoredKey: null, parseError: null, via: "worker",
         };
       }
       if (result.kind === "parsed") {
@@ -879,6 +893,7 @@ export async function convertDwgAndOpen(
           ...base, drawing: result.drawing, dxfBytes: null,
           dxfBlob: result.dxfBlob, dxfSize: result.dxfSize,
           workerHeldDxf: result.workerHeldDxf,
+          dxfStoredKey: result.dxfStoredKey,
           parseError: null, via: "worker",
         };
       }
@@ -890,6 +905,7 @@ export async function convertDwgAndOpen(
         ...base, drawing: null, dxfBytes: null,
         dxfBlob: result.dxfBlob, dxfSize: result.dxfSize,
         workerHeldDxf: result.workerHeldDxf,
+        dxfStoredKey: result.dxfStoredKey,
         parseError: result.code, via: "worker",
       };
     } catch (e) {
@@ -911,7 +927,7 @@ export async function convertDwgAndOpen(
     return {
       ...base, drawing: null, dxfBytes: out, dxfBlob: null,
       dxfSize: out.length,
-      workerHeldDxf: false, parseError: null, via: "main",
+      workerHeldDxf: false, dxfStoredKey: null, parseError: null, via: "main",
     };
   }
   if (out.length <= HUGE_DXF_BYTES) {
@@ -924,7 +940,7 @@ export async function convertDwgAndOpen(
       return {
         ...base, drawing, dxfBytes: out, dxfBlob: null,
         dxfSize: out.length,
-        workerHeldDxf: false, parseError: null, via: "main",
+        workerHeldDxf: false, dxfStoredKey: null, parseError: null, via: "main",
       };
     } catch (e) {
       const code = e instanceof Error && e.message === "binary"
@@ -932,7 +948,7 @@ export async function convertDwgAndOpen(
       return {
         ...base, drawing: null, dxfBytes: out, dxfBlob: null,
         dxfSize: out.length,
-        workerHeldDxf: false, parseError: code, via: "main",
+        workerHeldDxf: false, dxfStoredKey: null, parseError: code, via: "main",
       };
     }
   }
@@ -940,22 +956,26 @@ export async function convertDwgAndOpen(
   log(`parse(main): huge DXF ${formatMb(out.length)} MB — chunked streaming parse on main thread (worker unavailable)`);
   try {
     const drawing = await parseDxfHuge(out, {
+      caps: options.caps,
       onProgress: options.onParseProgress,
       yieldNow: () => new Promise((resolve) => setTimeout(resolve, 0)),
       isCancelled: options.isCancelled,
     });
     log(`parse(main): done — entities=${drawing.totalEntities} rendered=${drawing.entities.length}`);
+    // Do NOT retain the huge DXF bytes next to the drawing on the
+    // main thread (the iOS kill); download re-converts from the
+    // stored original. dxfBytes null is the honest signal.
     return {
-      ...base, drawing, dxfBytes: out, dxfBlob: null,
+      ...base, drawing, dxfBytes: null, dxfBlob: null,
       dxfSize: out.length,
-      workerHeldDxf: false, parseError: null, via: "main",
+      workerHeldDxf: false, dxfStoredKey: null, parseError: null, via: "main",
     };
   } catch (e) {
     if (e instanceof HugeParseError) {
       return {
-        ...base, drawing: null, dxfBytes: out, dxfBlob: null,
+        ...base, drawing: null, dxfBytes: null, dxfBlob: null,
         dxfSize: out.length,
-        workerHeldDxf: false, parseError: e.code, via: "main",
+        workerHeldDxf: false, dxfStoredKey: null, parseError: e.code, via: "main",
       };
     }
     throw e;
@@ -986,7 +1006,7 @@ export async function parseDxfFileInWorker(
     const result = await runWorkerOp(
       session,
       {
-        type: "parse-dxf", buffer,
+        type: "parse-dxf", buffer, caps: options.caps,
         mode: buffer.byteLength > HUGE_DXF_BYTES ? "huge" : "full",
       },
       [buffer],
@@ -997,6 +1017,12 @@ export async function parseDxfFileInWorker(
     );
     if (result.kind === "parsed") {
       log(`parse(worker): done — entities=${result.drawing.totalEntities} rendered=${result.drawing.entities.length}`);
+      // A huge DXF parse leaves the worker heap grown (block defs,
+      // pair arrays); recycle it like after a huge conversion.
+      if (result.dxfSize > HUGE_DXF_BYTES) {
+        log("engine(worker): recycling worker after huge DXF parse to release heap");
+        dropWorkerSession("recycled after huge DXF parse");
+      }
       return { drawing: result.drawing, via: "worker" };
     }
     if (result.kind === "parse-error") {

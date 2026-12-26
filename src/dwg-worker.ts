@@ -31,6 +31,36 @@ interface WorkerScope {
 }
 const scope = self as unknown as WorkerScope;
 
+// Converted huge DXF goes to IndexedDB (disk) under this key prefix
+// instead of crossing to the main thread as a Blob: a memory-backed
+// 221 MB Blob retained next to the drawing is exactly the retention
+// that gets iOS Safari tabs killed. Download reads the handle back.
+async function storeConvertedDxf(key: string, bytes: Uint8Array): Promise<boolean> {
+  try {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open("topox-cloud-files", 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore("files"); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error ?? new Error("IndexedDB error"));
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("files", "readwrite");
+        tx.objectStore("files").put(
+          new Blob([bytes as BlobPart], { type: "application/dxf" }), key,
+        );
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error("IndexedDB tx error"));
+        tx.onabort = () => reject(tx.error ?? new Error("IndexedDB tx aborted"));
+      });
+      return true;
+    } finally { db.close(); }
+  } catch (err) {
+    log(`parse(worker): converted DXF IndexedDB store failed — ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
+
 let converter: LibreDwgLike | null = null;
 let loadPromise: Promise<LibreDwgLike> | null = null;
 let lastDxf: Uint8Array | null = null;
@@ -63,9 +93,12 @@ function parseErrorCode(err: unknown): string {
 }
 
 async function parseInWorker(
-  bytes: Uint8Array, keepForDownload: boolean,
+  bytesIn: Uint8Array, keepForDownload: boolean,
   mode: "huge" | "full" = "huge",
+  caps?: Parameters<typeof parseDxfHugeCore>[1] extends { caps?: infer C } ? C : never,
+  storeKey?: string,
 ): Promise<void> {
+  let bytes: Uint8Array | null = bytesIn;
   const sizeMb = Math.round(bytes.length / 104857.6) / 10;
   log(`parse(worker): ${mode === "huge" ? "streaming" : "full-fidelity"} parse of ${sizeMb} MB DXF inside worker…`);
   scope.postMessage({ type: "stage", stage: "parsing", dxfSize: bytes.length });
@@ -81,6 +114,7 @@ async function parseInWorker(
     drawing = mode === "full"
       ? parseDxfBytes(bytes)
       : await parseDxfHugeCore(bytes, {
+        caps,
         onProgress: (pct: number) =>
           scope.postMessage({ type: "parse-progress", pct }),
       });
@@ -105,24 +139,36 @@ async function parseInWorker(
   // the download is fetched or cleared. A parse failure still hands
   // the DXF over: download stays available, never silent.
   let dxfBlob: Blob | null = null;
-  if (keepForDownload) {
-    try {
-      dxfBlob = new Blob([bytes as BlobPart], { type: "application/dxf" });
+  let dxfStoredKey: string | null = null;
+  if (keepForDownload && bytes) {
+    // Preferred: disk (IndexedDB), no Blob retained on either thread.
+    if (storeKey && await storeConvertedDxf(storeKey, bytes)) {
+      dxfStoredKey = storeKey;
       lastDxf = null;
-    } catch (err) {
-      log(`parse(worker): DXF Blob handoff failed — ${err instanceof Error ? err.message : String(err)}; bytes held in worker for download`);
-      lastDxf = bytes;
+      log(`parse(worker): converted DXF stored in IndexedDB (${Math.round(bytes.length / 104857.6) / 10} MB), no Blob retained`);
+    } else {
+      try {
+        dxfBlob = new Blob([bytes as BlobPart], { type: "application/dxf" });
+        lastDxf = null;
+      } catch (err) {
+        log(`parse(worker): DXF Blob handoff failed — ${err instanceof Error ? err.message : String(err)}; bytes held in worker for download`);
+        lastDxf = bytes;
+      }
     }
   }
-  const workerHeldDxf = keepForDownload && !dxfBlob;
+  const dxfSize = bytes?.length ?? 0;
+  // Release the DXF bytes before posting the drawing clone: the two
+  // must not coexist longer than necessary in this worker's heap.
+  if (!lastDxf) bytes = null;
+  const workerHeldDxf = keepForDownload && !dxfBlob && !dxfStoredKey;
   const result = drawing
     ? {
-        type: "done-parsed", drawing, dxfSize: bytes.length,
-        workerHeldDxf, dxfBlob,
+        type: "done-parsed", drawing, dxfSize,
+        workerHeldDxf, dxfBlob, dxfStoredKey,
       }
     : {
         type: "parse-error", code: parseErrorCode(parseErr),
-        dxfSize: bytes.length, workerHeldDxf, dxfBlob,
+        dxfSize, workerHeldDxf, dxfBlob, dxfStoredKey,
         message: parseErr instanceof Error ? `${parseErr.name}: ${parseErr.message}` : String(parseErr),
       };
   try {
@@ -134,7 +180,7 @@ async function parseInWorker(
     if (!dxfBlob) throw err;
     log(`parse(worker): DXF Blob post failed — ${err instanceof Error ? err.message : String(err)}; bytes held in worker for download`);
     lastDxf = bytes;
-    scope.postMessage({ ...result, workerHeldDxf: true, dxfBlob: null });
+    scope.postMessage({ ...result, workerHeldDxf: true, dxfBlob: null, dxfStoredKey: null });
   }
 }
 
@@ -143,6 +189,8 @@ scope.onmessage = async (e: MessageEvent) => {
     type?: string; buffer?: ArrayBuffer; parseInWorker?: boolean;
     hugeThreshold?: number; workerParseThreshold?: number;
     maxOutputBytes?: number; mode?: string;
+    caps?: Parameters<typeof parseDxfHugeCore>[1] extends { caps?: infer C } ? C : never;
+    storeKey?: string;
   };
   // First DWG open only: the reader no longer preloads the engine
   // on mount, so this arrives when a DWG is actually opened (the
@@ -162,7 +210,7 @@ scope.onmessage = async (e: MessageEvent) => {
   if (data.type === "parse-dxf" && data.buffer) {
     await parseInWorker(
       new Uint8Array(data.buffer), false,
-      data.mode === "full" ? "full" : "huge",
+      data.mode === "full" ? "full" : "huge", data.caps,
     );
     return;
   }
@@ -220,7 +268,7 @@ scope.onmessage = async (e: MessageEvent) => {
         const mode = bytes.length > threshold ? "huge" : "full";
         log(`convert(worker): DXF ${Math.round(bytes.length / 104857.6) / 10}`
           + ` MB — ${mode} parse in worker, DXF returns as Blob handle`);
-        await parseInWorker(bytes, true, mode);
+        await parseInWorker(bytes, true, mode, data.caps, data.storeKey);
         return;
       }
       lastDxf = null;
