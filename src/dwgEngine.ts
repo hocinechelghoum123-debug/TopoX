@@ -22,9 +22,11 @@
 // The ~7.9 MB .wasm binary cannot ride in the text-only repo as a
 // binary, so it is embedded as text instead: gzip-compressed
 // (~2.0 MB) and base64-encoded in public/engine/libredwg-wasm-gzip.js
-// (~2.7 MB), imported same-origin only when the DWG reader opens
-// (lazy — the app shell stays light), gunzipped on-device, and only
-// executed after its SHA-384 digest matches the pinned value below.
+// (~2.7 MB), imported same-origin only when the first DWG file is
+// opened (lazy — reader mount and DXF opens never instantiate the
+// engine; it stays precached so that first DWG still opens fully
+// offline), gunzipped on-device, and only executed after its
+// SHA-384 digest matches the pinned value below.
 // The pinned CDN mirrors remain ONLY as a last-resort fallback if the
 // embedded copy somehow fails (e.g. a browser without
 // DecompressionStream); the normal path makes no network request.

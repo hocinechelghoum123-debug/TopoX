@@ -23,7 +23,7 @@ import {
   Card, ErrorText, Field, GhostButton, ResultRow,
   ScreenHeader, SearchBox, inputClass,
 } from "../ui";
-import { downloadBackup, usePrefs } from "../prefs";
+import { BACKUP_FILE_BYTES_WARNING, downloadBackup, usePrefs } from "../prefs";
 import { prepareUpload } from "../shared/files";
 import { L, useTri } from "../field/tri";
 import { statusLabel } from "../Subscription";
@@ -728,6 +728,10 @@ export function SettingsScreen({
           <p data-hint className="text-sm leading-relaxed text-[var(--dim)]">
             {t("النسخة الاحتياطية ملف JSON يُنزَّل إلى هاتفك؛ احتفظ به في مكان آمن (بريدك أو قرصك) واستعده من هنا عند الحاجة.")}
           </p>
+          <p role="note" className="flex items-start gap-2 rounded-xl bg-[var(--danger-bg)] p-3 text-sm font-semibold leading-relaxed ring-1 ring-[var(--danger)]/40">
+            <AlertTriangle size={18} aria-hidden className="mt-0.5 shrink-0 text-[var(--danger)]" />
+            <span>{t3(BACKUP_FILE_BYTES_WARNING)}</span>
+          </p>
           <div className="grid grid-cols-2 gap-2">
             <GhostButton onClick={doBackup}>
               <Download size={18} aria-hidden /> {t("انسخ الآن")}
@@ -877,6 +881,10 @@ export function SettingsScreen({
               </span>
             ))}
           </div>
+          <p role="note" className="mt-3 flex items-start gap-2 rounded-xl bg-[var(--danger-bg)] p-3 text-sm font-semibold leading-relaxed ring-1 ring-[var(--danger)]/40">
+            <AlertTriangle size={18} aria-hidden className="mt-0.5 shrink-0 text-[var(--danger)]" />
+            <span>{t3(BACKUP_FILE_BYTES_WARNING)}</span>
+          </p>
           {restoreInfo && (
             <div className="mt-3 rounded-xl bg-[var(--accent)]/15 p-3 ring-1 ring-[var(--accent)]/50">
               <p className="flex items-start gap-2 font-semibold">
@@ -884,6 +892,13 @@ export function SettingsScreen({
                 <span>
                   {t(`استعادة «${restoreInfo.name}» ستستبدل بياناتك الحالية (${restoreInfo.counts}). الاشتراك يبقى كما هو.`)}
                 </span>
+              </p>
+              <p className="mt-1.5 text-sm font-semibold leading-relaxed">
+                {t3(L(
+                  "وستُحذف المرفقات وملفات المكتبة والصور والتسجيلات الصوتية الحالية على هذا الجهاز، لأن النسخة الاحتياطية لا تحتوي محتوى الملفات.",
+                  "Les pièces jointes, fichiers de la bibliothèque, photos et enregistrements audio actuels sur cet appareil seront supprimés, car la sauvegarde ne contient pas le contenu des fichiers.",
+                  "Attachments, library files, photos and audio recordings currently on this device will be removed, because the backup does not contain file contents.",
+                ))}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <button

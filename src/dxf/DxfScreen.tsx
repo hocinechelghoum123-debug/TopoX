@@ -33,7 +33,7 @@ import {
   DwgError, HUGE_DXF_BYTES, MAX_CAD_FILE_BYTES, cadFileSizeVerdict,
   cancelCadWorkerWork, clearWorkerDxf, convertDwgAndOpen,
   detectDwgVersion, downloadWorkerDxf, dwgVersionLabel, formatMb,
-  parseHugeDxfFile, preloadDwgConverter, type CadStage,
+  parseHugeDxfFile, type CadStage,
 } from "../dwg";
 import { HugeParseError } from "./hugeParse";
 import {
@@ -167,8 +167,9 @@ export function DxfScreen({
   const [error, setError] = useState("");
   const [parsingInfo, setParsingInfo] = useState<{ name: string; sizeMb: string | null } | null>(null);
   const parsing = parsingInfo !== null;
-  // Conversion engine preloads silently in the background; the
-  // customer never sees engine status or test controls.
+  // The conversion engine is NOT preloaded on mount: it loads
+  // (embedded, offline) on the first DWG open, inside the converting
+  // stage the customer already sees. No engine status/test controls.
   // Instant feedback the moment a file is chosen, before any reading.
   const [picked, setPicked] = useState<{
     name: string; sizeMb: string; type: string;
@@ -393,9 +394,11 @@ export function DxfScreen({
   const log = (_msg: string) => {};
 
   useEffect(() => {
-    // Silent background preload so the first DWG opens fast; any
-    // failure surfaces only if an actual conversion fails.
-    void preloadDwgConverter(log).catch(() => {});
+    // No DWG engine preload on mount: mounting the reader (or
+    // opening a DXF) must not instantiate the wasm engine/heap. It
+    // loads on the first DWG open via convertDwgAndOpen, still fully
+    // offline from the precached embedded copy; a load failure
+    // surfaces then, naming the file.
     // React types have no onCancel for file inputs; the native
     // `cancel` event (picker dismissed) is logged so a picker that
     // opens and closes without a choice is visible in the log.
@@ -889,9 +892,11 @@ export function DxfScreen({
         const convertedInfo = {
           dwgName: file.name,
           dxfName,
-          dxfBlob: result.dxfBytes
+          // Huge DXF arrives as a Blob handle (worker recycled after
+          // handing it over); smaller results arrive as bytes.
+          dxfBlob: result.dxfBlob ?? (result.dxfBytes
             ? new Blob([result.dxfBytes as BlobPart], { type: "application/dxf" })
-            : null,
+            : null),
           workerHeld: result.workerHeldDxf,
           dxfSize: result.dxfSize,
           versionLabel: result.versionLabel,
@@ -965,10 +970,20 @@ export function DxfScreen({
   // something. If the canvas reports zero drawn entities or zero
   // painted pixels while the file has entities, recover automatically
   // (show all layers + fit whole drawing + thicker strokes) and say so.
+  // Painted pixels are sampled on that first draw only (and on the
+  // recovery redraw): pan/zoom draws report paintedPixels=null
+  // (not sampled — unknown, never blank) and keep the diagnosed
+  // value for the details panel.
   const handleDrawn = (stats: DrawStats) => {
-    setDrawStats((prev) =>
-      prev && prev.drawn === stats.drawn && prev.culled === stats.culled
-        && prev.paintedPixels === stats.paintedPixels ? prev : stats);
+    setDrawStats((prev) => {
+      const merged: DrawStats = {
+        ...stats,
+        paintedPixels: stats.paintedPixels ?? prev?.paintedPixels ?? null,
+      };
+      return prev && prev.drawn === merged.drawn
+        && prev.culled === merged.culled
+        && prev.paintedPixels === merged.paintedPixels ? prev : merged;
+    });
     if (!pendingBlankCheckRef.current || !drawing) return;
     pendingBlankCheckRef.current = false;
     log(`draw: drawn=${stats.drawn} culled=${stats.culled} paintedPx=${stats.paintedPixels} viewport=${viewportCount}`);
@@ -2460,7 +2475,7 @@ ${all.join(", ")}`,
               {drawStats && (
                 <ResultRow
                   label={t("عناصر رُسمت فعلاً / بكسلات مرسومة")}
-                  value={`${drawStats.drawn} / ${drawStats.paintedPixels}`}
+                  value={`${drawStats.drawn} / ${drawStats.paintedPixels ?? "—"}`}
                 />
               )}
               <ResultRow
@@ -2891,6 +2906,10 @@ ${all.join(", ")}`,
                   ariaLabel={t("معاينة المخطط")}
                   className="absolute inset-0 h-full w-full"
                   onDrawn={handleDrawn}
+                  // Painted-pixel readback on the first draw after a
+                  // load (and the recovery redraw) only — never on
+                  // pan/zoom. The magnifier canvas never diagnoses.
+                  diagnosePainted={pendingBlankCheckRef.current}
                 />
                 <svg
                   viewBox={`${view.cx - view.w / 2} ${-view.cy - view.w / aspect / 2} ${view.w} ${view.w / aspect}`}

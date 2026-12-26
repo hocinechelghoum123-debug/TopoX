@@ -11,10 +11,16 @@
 // self-hosted LibreDWG engine JS from /engine/ — no blob: anywhere
 // in the DWG path.
 //
-// Jobs: LibreDWG DWG→DXF conversion (engine loaded lazily, one wasm
-// instance reused), huge-DXF streaming parse (a converted 221 MB DXF
-// never crosses to the main thread), and holding the converted DXF
-// bytes so «تنزيل DXF» can hand back a Blob.
+// Jobs: LibreDWG DWG→DXF conversion (engine loaded lazily on the
+// first DWG open — never preloaded when the reader mounts — and one
+// wasm instance reused for ordinary files), huge-DXF streaming
+// parse (a converted 221 MB DXF never crosses to the main thread as
+// bytes), and handing the converted huge DXF back as a Blob (a
+// browser-managed handle, not a JS-heap copy) so «تنزيل DXF» still
+// works after the main thread recycles this worker to release the
+// grown WASM heap. Only if Blob creation itself fails are the bytes
+// held here for download, and then the worker is kept alive until
+// they are fetched or cleared.
 import { HUGE_DXF_BYTES, parseDxfHugeCore } from "./dxf/hugeParse";
 import { loadLibreDwg, type LibreDwgLike } from "./dwgEngine";
 
@@ -61,8 +67,10 @@ async function parseHugeInWorker(
   const sizeMb = Math.round(bytes.length / 104857.6) / 10;
   log(`parse(worker): streaming parse of ${sizeMb} MB DXF inside worker…`);
   scope.postMessage({ type: "stage", stage: "parsing", dxfSize: bytes.length });
+  let drawing: Awaited<ReturnType<typeof parseDxfHugeCore>> | null = null;
+  let parseErr: unknown = null;
   try {
-    const drawing = await parseDxfHugeCore(bytes, {
+    drawing = await parseDxfHugeCore(bytes, {
       onProgress: (pct: number) =>
         scope.postMessage({ type: "parse-progress", pct }),
     });
@@ -72,17 +80,51 @@ async function parseHugeInWorker(
       + ` layers=${drawing.layers.length}`
       + (drawing.degraded?.length
         ? ` degraded=${drawing.degraded.join(",")}` : ""));
-    scope.postMessage({
-      type: "done-parsed", drawing, dxfSize: bytes.length,
-      workerHeldDxf: keepForDownload,
-    });
   } catch (err) {
+    parseErr = err;
     log(`parse(worker): failed — ${err instanceof Error ? err.message : String(err)}`);
-    scope.postMessage({
-      type: "parse-error", code: parseErrorCode(err),
-      dxfSize: bytes.length, workerHeldDxf: keepForDownload,
-      message: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
-    });
+  }
+  // Hand the converted DXF to the main thread as a Blob handle so
+  // this worker can be recycled right after a huge conversion (the
+  // WASM heap only ever grows; terminating the worker is the only
+  // way to give it back). The Blob is browser-managed storage, not
+  // a main-thread JS copy of 221 MB, and it is created only after
+  // parsing so it never coexists with the parse peak. If Blob
+  // creation fails, keep the bytes here instead and say so
+  // (workerHeldDxf) — the main thread then defers recycling until
+  // the download is fetched or cleared. A parse failure still hands
+  // the DXF over: download stays available, never silent.
+  let dxfBlob: Blob | null = null;
+  if (keepForDownload) {
+    try {
+      dxfBlob = new Blob([bytes as BlobPart], { type: "application/dxf" });
+      lastDxf = null;
+    } catch (err) {
+      log(`parse(worker): DXF Blob handoff failed — ${err instanceof Error ? err.message : String(err)}; bytes held in worker for download`);
+      lastDxf = bytes;
+    }
+  }
+  const workerHeldDxf = keepForDownload && !dxfBlob;
+  const result = drawing
+    ? {
+        type: "done-parsed", drawing, dxfSize: bytes.length,
+        workerHeldDxf, dxfBlob,
+      }
+    : {
+        type: "parse-error", code: parseErrorCode(parseErr),
+        dxfSize: bytes.length, workerHeldDxf, dxfBlob,
+        message: parseErr instanceof Error ? `${parseErr.name}: ${parseErr.message}` : String(parseErr),
+      };
+  try {
+    scope.postMessage(result);
+  } catch (err) {
+    // Structured-cloning the Blob itself failed (old WebKit): fall
+    // back to holding the bytes here for download and say so, so
+    // the main thread defers recycling — never a hung operation.
+    if (!dxfBlob) throw err;
+    log(`parse(worker): DXF Blob post failed — ${err instanceof Error ? err.message : String(err)}; bytes held in worker for download`);
+    lastDxf = bytes;
+    scope.postMessage({ ...result, workerHeldDxf: true, dxfBlob: null });
   }
 }
 
@@ -91,7 +133,10 @@ scope.onmessage = async (e: MessageEvent) => {
     type?: string; buffer?: ArrayBuffer; parseHuge?: boolean;
     hugeThreshold?: number;
   };
-  if (data.type === "preload") {
+  // First DWG open only: the reader no longer preloads the engine
+  // on mount, so this arrives when a DWG is actually opened (the
+  // convert message below would load it lazily too).
+  if (data.type === "load-engine") {
     try {
       await load();
       scope.postMessage({ type: "engine-ready" });
@@ -144,11 +189,12 @@ scope.onmessage = async (e: MessageEvent) => {
       const bytes = out instanceof Uint8Array ? out : new Uint8Array(out);
       const threshold = data.hugeThreshold ?? HUGE_DXF_BYTES;
       if (data.parseHuge && bytes.length > threshold) {
-        // Never transfer a huge DXF to the main thread (iOS kills the
-        // page parsing it there): parse here, keep bytes for download.
-        lastDxf = bytes;
+        // Never transfer a huge DXF to the main thread as bytes (iOS
+        // kills the page parsing it there): parse here, then hand
+        // back a Blob handle so the main thread can recycle this
+        // worker and release the WASM heap (see parseHugeInWorker).
         log(`convert(worker): DXF ${Math.round(bytes.length / 104857.6) / 10}`
-          + " MB — huge, parsing in worker, bytes stay in worker");
+          + " MB — huge, parsing in worker, DXF returns as Blob handle");
         await parseHugeInWorker(bytes, true);
         return;
       }

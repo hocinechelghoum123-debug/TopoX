@@ -11,10 +11,14 @@
 // handed straight to the existing DXF reader.
 //
 // Reliability (the silent-failure fixes): two CDN mirrors with real
-// abort timeouts, ONE persistent worker spawned and engine-loaded when
-// the DWG screen opens (a single wasm instance — the old design loaded
-// the engine on the main thread for preload AND a second instance in a
-// throwaway worker, doubling memory next to a 50 MB file on iPhone),
+// abort timeouts, ONE worker spawned and engine-loaded on the FIRST
+// DWG open — never preloaded when the reader mounts, so opening the
+// reader (or a DXF) costs no wasm heap at all; the embedded engine
+// stays precached for offline use, it just is not instantiated until
+// a DWG actually needs it (a single wasm instance — the old design
+// loaded the engine on the main thread for preload AND a second
+// instance in a throwaway worker, doubling memory next to a 50 MB
+// file on iPhone),
 // main-thread fallback when the shell blocks workers or the CDN is
 // unreachable from one (reported to the user, never hidden), no
 // duplicate copy of the file kept in memory (bytes are re-read from
@@ -29,8 +33,15 @@
 // (dxf/hugeParse.ts, imported by dwg-worker.ts): the
 // DXF bytes never cross to the main thread, only the capped drawing
 // summary does, with progress % and cancel (terminate + reload).
-// The worker keeps the DXF bytes so «تنزيل DXF» can hand back a Blob
-// without a main-thread string/bytes copy.
+// The converted DXF returns as a Blob handle (browser-managed, not
+// a main-thread bytes copy) so «تنزيل DXF» keeps working, and the
+// worker is then RECYCLED (terminated) after a huge conversion:
+// the Emscripten WASM heap only grows, so termination is the only
+// way to release it instead of holding hundreds of MB next to the
+// drawing the user is now viewing. The next DWG open respawns the
+// worker and reloads the embedded engine lazily. Ordinary files
+// keep the warm worker — recycling them would just repay the
+// engine-load cost for a small heap.
 import type { DxfDrawing } from "./dxf";
 import {
   HUGE_DXF_BYTES, HugeParseError, parseDxfHuge,
@@ -72,6 +83,20 @@ export function cadFileSizeVerdict(
   if (bytes > MAX_CAD_FILE_BYTES) return "too-large";
   if (bytes > LARGE_CAD_FILE_BYTES) return "large";
   return "ok";
+}
+
+/**
+ * Recycle (terminate) the conversion worker after this conversion?
+ * The WASM heap grows to fit the largest conversion and never
+ * shrinks, so a huge input (over LARGE_CAD_FILE_BYTES) or a huge
+ * converted DXF (over HUGE_DXF_BYTES, the streaming-parse threshold)
+ * leaves a heap worth releasing before the user starts viewing the
+ * drawing. Ordinary conversions keep the warm engine.
+ */
+export function shouldRecycleWorkerAfterConversion(
+  inputBytes: number, dxfBytes: number,
+): boolean {
+  return inputBytes > LARGE_CAD_FILE_BYTES || dxfBytes > HUGE_DXF_BYTES;
 }
 
 /** "42" for 42 MiB, "42.4" when there is a meaningful fraction. */
@@ -182,12 +207,15 @@ function finishConversion(
   return { dxfBytes: out, versionTag: tag, versionLabel: dwgVersionLabel(tag), via };
 }
 
-// ----- Persistent worker (preferred path) -----
+// ----- Conversion worker (preferred path) -----
 // One same-origin module worker (dwg-worker.ts, emitted by Vite and
-// precached), spawned and engine-loaded when the DWG screen opens,
-// then reused for every conversion: a single wasm instance instead of
+// precached), spawned and engine-loaded on the first DWG open (NOT
+// preloaded when the reader mounts), then reused for ordinary
+// conversions: a single wasm instance instead of
 // preload-on-main-thread + a second instance in a throwaway worker
-// (double memory on a phone that may already be holding a 50 MB file).
+// (double memory on a phone that may already be holding a 50 MB
+// file). After a huge conversion it is recycled (terminated) to
+// release the grown WASM heap; the next DWG open respawns it.
 // It posts "ready" as soon as its script runs — proving workers are
 // allowed in this shell — before any file buffer is transferred, so a
 // blocked worker is detected while the buffer is still intact for the
@@ -195,6 +223,12 @@ function finishConversion(
 interface WorkerSession {
   worker: Worker;
   engineReady: boolean;
+  /**
+   * A huge conversion finished but the worker still holds the DXF
+   * bytes for download (Blob handoff failed): recycle as soon as
+   * they are downloaded or cleared, not before.
+   */
+  recycleAfterDxfRelease?: boolean;
 }
 
 export type CadStage = "loading" | "converting" | "parsing";
@@ -205,10 +239,14 @@ export type WorkerCadResult =
   | {
       kind: "parsed"; drawing: DxfDrawing; dxfSize: number;
       workerHeldDxf: boolean;
+      /** Converted huge DXF as a Blob handle (download without a
+       * main-thread bytes copy); null when the worker holds it. */
+      dxfBlob: Blob | null;
     }
   | {
       kind: "parse-error"; code: "binary" | "invalid" | "cancelled";
       dxfSize: number; workerHeldDxf: boolean; message?: string;
+      dxfBlob: Blob | null;
     };
 
 let workerSession: WorkerSession | null = null;
@@ -238,6 +276,31 @@ function dropWorkerSession(reason: string): void {
   workerStartPromise = null;
 }
 
+/**
+ * Recycle the worker after a huge conversion so the grown WASM heap
+ * is released (termination is the only way — the heap never
+ * shrinks). The converted DXF has already reached the main thread
+ * as bytes or a Blob handle, so «تنزيل DXF» is unaffected; the next
+ * DWG open respawns the worker and reloads the embedded engine
+ * lazily (offline, precached). If the worker still holds the DXF
+ * bytes for download (Blob handoff failed), recycling is deferred
+ * until download/clear instead of breaking the download.
+ */
+function recycleWorkerAfterHugeConversion(
+  session: WorkerSession, inputBytes: number, dxfBytes: number,
+  workerHeldDxf: boolean, log: DwgLog,
+): void {
+  if (!shouldRecycleWorkerAfterConversion(inputBytes, dxfBytes)) return;
+  if (workerSession !== session) return; // already dropped/recycled
+  if (workerHeldDxf) {
+    session.recycleAfterDxfRelease = true;
+    log("engine(worker): huge conversion — worker still holds DXF for download, recycle deferred until download/clear");
+    return;
+  }
+  log(`engine(worker): recycling worker after huge conversion (DWG ${formatMb(inputBytes)} MB -> DXF ${formatMb(dxfBytes)} MB) to release WASM heap; engine reloads on next DWG open`);
+  dropWorkerSession("recycled after huge conversion");
+}
+
 function settlePending(result: WorkerCadResult): void {
   const pending = pendingOp;
   if (!pending) return;
@@ -251,6 +314,7 @@ function handleWorkerMessage(session: WorkerSession, e: MessageEvent): void {
     type: string; stage?: string; code?: string; bytes?: Uint8Array;
     message?: string; pct?: number; drawing?: DxfDrawing;
     dxfSize?: number; workerHeldDxf?: boolean; blob?: Blob;
+    dxfBlob?: Blob | null;
   };
   if (msg.type === "log" && msg.message) {
     workerLog(msg.message);
@@ -297,6 +361,7 @@ function handleWorkerMessage(session: WorkerSession, e: MessageEvent): void {
     settlePending({
       kind: "parsed", drawing: msg.drawing,
       dxfSize: msg.dxfSize ?? 0, workerHeldDxf: !!msg.workerHeldDxf,
+      dxfBlob: msg.dxfBlob ?? null,
     });
     return;
   }
@@ -308,6 +373,7 @@ function handleWorkerMessage(session: WorkerSession, e: MessageEvent): void {
       dxfSize: msg.dxfSize ?? 0,
       workerHeldDxf: !!msg.workerHeldDxf,
       message: msg.message,
+      dxfBlob: msg.dxfBlob ?? null,
     });
     return;
   }
@@ -400,7 +466,11 @@ function startWorkerSession(log: DwgLog): Promise<WorkerSession | null> {
   return workerStartPromise;
 }
 
-/** Worker session with the LibreDWG engine loaded inside it. */
+/**
+ * Worker session with the LibreDWG engine loaded inside it. Called
+ * only when a DWG is actually opened (first DWG open loads the
+ * embedded engine; reader mount and DXF opens never do).
+ */
 async function ensureEngineWorker(
   log: DwgLog,
 ): Promise<WorkerSession | null> {
@@ -417,7 +487,7 @@ async function ensureEngineWorker(
       clearTimeout(timer);
       resolve({ ok: ready, message });
     };
-    session.worker.postMessage({ type: "preload" });
+    session.worker.postMessage({ type: "load-engine" });
   });
   if (!ok.ok) {
     // Keep the session: huge-DXF parsing does not need the engine.
@@ -428,32 +498,14 @@ async function ensureEngineWorker(
   return session;
 }
 
-export interface EnginePreload {
-  ok: boolean;
-  via: "worker" | "main" | null;
-  error: string | null;
-}
-
-/**
- * Warm the conversion engine up front (DWG screen mount) so its status
- * is known — and any failure visible with its reason — before a file
- * is chosen. Worker first; if the shell blocks workers or the CDN is
- * unreachable from one, the main thread is tried and reported as such.
- */
-export async function preloadDwgConverter(log: DwgLog = noopLog): Promise<EnginePreload> {
-  log("engine: preload started");
-  const session = await ensureEngineWorker(log);
-  if (session) return { ok: true, via: "worker", error: null };
-  log("engine: falling back to main-thread engine");
-  try {
-    await loadConverter(log);
-    return { ok: true, via: "main", error: null };
-  } catch (e) {
-    const error = errText(e);
-    log(`engine: preload failed — ${error}`);
-    return { ok: false, via: null, error };
-  }
-}
+// NOTE: there is deliberately no engine preload API. The reader
+// used to warm the engine on mount, which instantiated the ~7.9 MB
+// wasm (and its heap) for every reader visit — including DXF-only
+// use. The embedded engine stays precached for offline use and is
+// loaded on the first DWG open instead (ensureEngineWorker above,
+// main-thread fallback in convertOnMain); the converting UI already
+// shows its "loading" stage for that first open, and a load failure
+// surfaces there with the file named, never silently.
 
 /**
  * Cancel whatever the worker is doing (convert or huge parse): the
@@ -473,9 +525,20 @@ export function cancelCadWorkerWork(log: DwgLog = noopLog): void {
   pending?.reject(new DwgError("cancelled"));
 }
 
-/** Drop the converted DXF bytes the worker is holding for download. */
+/**
+ * Drop the converted DXF bytes the worker is holding for download.
+ * If recycling was deferred for those bytes (huge conversion, Blob
+ * handoff failed), clearing them is the moment to recycle.
+ */
 export function clearWorkerDxf(): void {
-  workerSession?.worker.postMessage({ type: "clear-dxf" });
+  const session = workerSession;
+  if (!session) return;
+  if (session.recycleAfterDxfRelease) {
+    workerLog("engine(worker): recycling worker after huge conversion (DXF cleared) to release WASM heap; engine reloads on next DWG open");
+    dropWorkerSession("recycled after huge conversion");
+    return;
+  }
+  session.worker.postMessage({ type: "clear-dxf" });
 }
 
 /**
@@ -498,7 +561,18 @@ export function downloadWorkerDxf(log: DwgLog = noopLog): Promise<Blob> {
       downloadWaiter = null;
       reject(new Error("DXF download from worker timed out"));
     }, 120_000);
-    downloadWaiter = { resolve, reject, timer };
+    downloadWaiter = {
+      resolve: (blob) => {
+        // Deferred recycle: the DXF is safely out as a Blob, so the
+        // huge-conversion WASM heap can finally be released.
+        if (session.recycleAfterDxfRelease && workerSession === session) {
+          log("engine(worker): recycling worker after huge conversion (DXF downloaded) to release WASM heap; engine reloads on next DWG open");
+          dropWorkerSession("recycled after huge conversion");
+        }
+        resolve(blob);
+      },
+      reject, timer,
+    };
     log("download(worker): requesting converted DXF blob…");
     session.worker.postMessage({ type: "download-dxf" });
   });
@@ -617,6 +691,15 @@ async function convertOnMain(
   }
   const conversion = finishConversion(out, tag, "main");
   log(`convert: done via main thread — DXF ${formatMb(conversion.dxfBytes.length)} MB`);
+  if (shouldRecycleWorkerAfterConversion(
+    buffer.byteLength, conversion.dxfBytes.length,
+  )) {
+    // Main-thread analogue of worker recycling: drop the converter
+    // so its grown WASM heap can be collected; the next DWG open
+    // reloads the embedded engine. (No terminate on this thread.)
+    converterPromise = null;
+    log("engine(main): huge conversion — converter dropped to release WASM heap; engine reloads on next DWG open");
+  }
   return conversion.dxfBytes;
 }
 
@@ -637,7 +720,7 @@ function validateDwg(buffer: ArrayBuffer, log: DwgLog): string {
  * are verified to look like a DXF (SECTION … ENTITIES) before they are
  * returned — success is never faked, and failure is never silent.
  * (Engine-test / small-file path; the reader uses convertDwgAndOpen,
- * which keeps a huge converted DXF inside the worker.)
+ * which parses a huge converted DXF inside the worker.)
  */
 export async function convertDwgToDxf(
   buffer: ArrayBuffer,
@@ -646,6 +729,7 @@ export async function convertDwgToDxf(
 ): Promise<DwgConversion> {
   const log = options.log ?? noopLog;
   const tag = validateDwg(buffer, log);
+  const inputBytes = buffer.byteLength; // buffer is transferred below
   onStage?.("loading");
   const session = await ensureEngineWorker(log);
   if (session) {
@@ -658,6 +742,9 @@ export async function convertDwgToDxf(
       if (result.kind !== "bytes") throw new DwgError("invalid-output", tag);
       const conversion = finishConversion(result.bytes, tag, "worker");
       log(`convert: done via worker — DXF ${formatMb(conversion.dxfBytes.length)} MB`);
+      recycleWorkerAfterHugeConversion(
+        session, inputBytes, conversion.dxfBytes.length, false, log,
+      );
       return conversion;
     } catch (e) {
       if (
@@ -680,13 +767,19 @@ export interface DwgOpened {
   /** Parsed drawing when the converted DXF was huge (parsed in the
    * worker, or chunked on the main thread as fallback). */
   drawing: DxfDrawing | null;
-  /** Converted DXF bytes for the normal parser / download; null when
-   * the worker holds them (huge) — download via downloadWorkerDxf. */
+  /** Converted DXF bytes for the normal parser / download; null for
+   * a huge DXF, which arrives as dxfBlob instead. */
   dxfBytes: Uint8Array | null;
+  /** Converted huge DXF as a Blob handle for «تنزيل DXF» (the worker
+   * is recycled after handing it over); null otherwise. */
+  dxfBlob: Blob | null;
   dxfSize: number;
+  /** True only when the worker still holds the DXF bytes (Blob
+   * handoff failed) — download via downloadWorkerDxf, and recycling
+   * is deferred until then. */
   workerHeldDxf: boolean;
   /** Huge-parse failure: drawing is null but the DXF may still be
-   * downloadable (workerHeldDxf / dxfBytes) — never silent. */
+   * downloadable (dxfBlob / workerHeldDxf / dxfBytes) — never silent. */
   parseError: "binary" | "invalid" | "cancelled" | null;
   versionTag: string;
   versionLabel: string;
@@ -708,6 +801,7 @@ export async function convertDwgAndOpen(
 ): Promise<DwgOpened> {
   const log = options.log ?? noopLog;
   const tag = validateDwg(buffer, log);
+  const inputBytes = buffer.byteLength; // buffer is transferred below
   const base = { versionTag: tag, versionLabel: dwgVersionLabel(tag) };
   onStage?.("loading");
   const session = await ensureEngineWorker(log);
@@ -719,24 +813,37 @@ export async function convertDwgAndOpen(
       if (result.kind === "bytes") {
         const conversion = finishConversion(result.bytes, tag, "worker");
         log(`convert: done via worker — DXF ${formatMb(conversion.dxfBytes.length)} MB`);
+        recycleWorkerAfterHugeConversion(
+          session, inputBytes, conversion.dxfBytes.length, false, log,
+        );
         return {
           ...base, drawing: null, dxfBytes: conversion.dxfBytes,
-          dxfSize: conversion.dxfBytes.length, workerHeldDxf: false,
-          parseError: null, via: "worker",
+          dxfBlob: null, dxfSize: conversion.dxfBytes.length,
+          workerHeldDxf: false, parseError: null, via: "worker",
         };
       }
       if (result.kind === "parsed") {
         log(`convert+parse: done via worker — DXF ${formatMb(result.dxfSize)} MB parsed in worker, drawing summary received`);
+        // Huge by construction (dxfSize > HUGE_DXF_BYTES): recycle
+        // now that drawing + DXF Blob are on this thread.
+        recycleWorkerAfterHugeConversion(
+          session, inputBytes, result.dxfSize, result.workerHeldDxf, log,
+        );
         return {
           ...base, drawing: result.drawing, dxfBytes: null,
-          dxfSize: result.dxfSize, workerHeldDxf: result.workerHeldDxf,
+          dxfBlob: result.dxfBlob, dxfSize: result.dxfSize,
+          workerHeldDxf: result.workerHeldDxf,
           parseError: null, via: "worker",
         };
       }
       log(`convert+parse: DXF ${formatMb(result.dxfSize)} MB converted but parse failed (${result.code}) — download still available`);
+      recycleWorkerAfterHugeConversion(
+        session, inputBytes, result.dxfSize, result.workerHeldDxf, log,
+      );
       return {
         ...base, drawing: null, dxfBytes: null,
-        dxfSize: result.dxfSize, workerHeldDxf: result.workerHeldDxf,
+        dxfBlob: result.dxfBlob, dxfSize: result.dxfSize,
+        workerHeldDxf: result.workerHeldDxf,
         parseError: result.code, via: "worker",
       };
     } catch (e) {
@@ -756,7 +863,8 @@ export async function convertDwgAndOpen(
   const out = await convertOnMain(buffer, tag, onStage, log);
   if (out.length <= HUGE_DXF_BYTES) {
     return {
-      ...base, drawing: null, dxfBytes: out, dxfSize: out.length,
+      ...base, drawing: null, dxfBytes: out, dxfBlob: null,
+      dxfSize: out.length,
       workerHeldDxf: false, parseError: null, via: "main",
     };
   }
@@ -770,13 +878,15 @@ export async function convertDwgAndOpen(
     });
     log(`parse(main): done — entities=${drawing.totalEntities} rendered=${drawing.entities.length}`);
     return {
-      ...base, drawing, dxfBytes: out, dxfSize: out.length,
+      ...base, drawing, dxfBytes: out, dxfBlob: null,
+      dxfSize: out.length,
       workerHeldDxf: false, parseError: null, via: "main",
     };
   } catch (e) {
     if (e instanceof HugeParseError) {
       return {
-        ...base, drawing: null, dxfBytes: out, dxfSize: out.length,
+        ...base, drawing: null, dxfBytes: out, dxfBlob: null,
+        dxfSize: out.length,
         workerHeldDxf: false, parseError: e.code, via: "main",
       };
     }

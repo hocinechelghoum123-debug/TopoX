@@ -10,7 +10,10 @@
 // uses pixel-based stroke widths (never sub-pixel at UTM scale), and
 // can count its own painted pixels so the screen can auto-diagnose a
 // blank frame (fit-all + show-all-layers + thicker strokes) instead
-// of showing silence.
+// of showing silence. That pixel readback (getImageData over the
+// whole canvas) forces a GPU/CPU sync, so it runs on the FIRST draw
+// of a drawing only (plus the blank-recovery redraw) — never on
+// pan/zoom/resize, where it was pure jank on every gesture frame.
 import { useEffect, useRef } from "react";
 import {
   dashForLinetype, type DxfEntity, type EntityBbox,
@@ -29,8 +32,13 @@ export interface DrawStats {
   drawn: number;
   /** Entities skipped: hidden layer or outside the viewport. */
   culled: number;
-  /** Sampled non-background pixels after drawing (0 = blank frame). */
-  paintedPixels: number;
+  /**
+   * Sampled non-background pixels after drawing (0 = blank frame),
+   * or null when this draw was not sampled. Sampling is first-draw
+   * diagnosis only (see `diagnosePainted`), so pan/zoom/resize draws
+   * report null — unknown, NOT blank.
+   */
+  paintedPixels: number | null;
 }
 
 export interface DxfCanvasProps {
@@ -48,6 +56,16 @@ export interface DxfCanvasProps {
   ariaLabel: string;
   className?: string;
   onDrawn?: (stats: DrawStats) => void;
+  /**
+   * Ask for the painted-pixel diagnosis on the next draw. The screen
+   * sets this only while a blank check is pending (first draw after
+   * a file opens, and the blank-recovery redraw); every other draw
+   * skips getImageData entirely. Even when set, sampling happens at
+   * most once per (entities, strokeBoost) pair, so a ResizeObserver
+   * echo or a gesture frame before the parent re-renders cannot
+   * re-trigger the readback. The magnifier never sets it.
+   */
+  diagnosePainted?: boolean;
   /** FastView-style black CAD canvas (vivid colours) vs white. */
   dark?: boolean;
   /** Entity index skipped here because the selection overlay is
@@ -105,11 +123,22 @@ function entityColor(
 export function DxfCanvas({
   entities, bboxes, view, aspect, hidden, layerColor, layerLinetype,
   prefs, strokeBoost = 1, ariaLabel, className, onDrawn, dark = false,
-  excludeIndex = null,
+  excludeIndex = null, diagnosePainted = false,
 }: DxfCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onDrawnRef = useRef(onDrawn);
   onDrawnRef.current = onDrawn;
+  // Read via ref, not the effect deps: toggling the diagnosis request
+  // must not itself redraw; the draw that matters (new drawing, or
+  // the recovery view/boost change) is already triggered by its own
+  // dep change and picks the current flag up here.
+  const diagnoseRef = useRef(diagnosePainted);
+  diagnoseRef.current = diagnosePainted;
+  // One-shot guard: the (entities, strokeBoost) pair last sampled.
+  // A new file (new entities array) or the blank recovery (boost
+  // 1 -> 3) is a new pair and samples again; pan/zoom/resize of the
+  // same drawing never does.
+  const sampledRef = useRef<{ entities: DxfEntity[]; strokeBoost: number } | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -278,22 +307,33 @@ export function DxfCanvas({
       ctx.setLineDash([]);
 
       // Count painted pixels (sampled) so a blank frame is detected
-      // by the screen, not just by the user's eyes.
-      let paintedPixels = 0;
-      try {
-        const data = ctx.getImageData(0, 0, pxW, pxH).data;
-        const step = 4 * 7; // every 7th pixel
-        for (let i = 0; i < data.length; i += step) {
-          const r = data[i] ?? 253;
-          const g = data[i + 1] ?? 254;
-          const b = data[i + 2] ?? 254;
-          const bg = dark ? 0 : 253;
-          if (Math.abs(r - bg) > 12 || Math.abs(g - (dark ? 0 : 254)) > 12 || Math.abs(b - (dark ? 0 : 254)) > 12) {
-            paintedPixels += 1;
+      // by the screen, not just by the user's eyes — FIRST DRAW ONLY:
+      // getImageData readback of the full canvas on every pan/zoom
+      // frame stalls the gesture on iPhone WebKit, and the diagnosis
+      // only ever acts on the first draw after a load (and on the
+      // recovery redraw, whose strokeBoost change re-arms it).
+      let paintedPixels: number | null = null;
+      const sampled = sampledRef.current;
+      if (diagnoseRef.current
+        && !(sampled && sampled.entities === entities
+          && sampled.strokeBoost === strokeBoost)) {
+        sampledRef.current = { entities, strokeBoost };
+        paintedPixels = 0;
+        try {
+          const data = ctx.getImageData(0, 0, pxW, pxH).data;
+          const step = 4 * 7; // every 7th pixel
+          for (let i = 0; i < data.length; i += step) {
+            const r = data[i] ?? 253;
+            const g = data[i + 1] ?? 254;
+            const b = data[i + 2] ?? 254;
+            const bg = dark ? 0 : 253;
+            if (Math.abs(r - bg) > 12 || Math.abs(g - (dark ? 0 : 254)) > 12 || Math.abs(b - (dark ? 0 : 254)) > 12) {
+              paintedPixels += 1;
+            }
           }
+        } catch {
+          paintedPixels = drawn > 0 ? 1 : 0;
         }
-      } catch {
-        paintedPixels = drawn > 0 ? 1 : 0;
       }
       onDrawnRef.current?.({ drawn, culled, paintedPixels });
     };

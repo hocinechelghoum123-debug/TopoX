@@ -71,6 +71,35 @@ async function putUpload(
   return { key, mimeType: upload.mimeType, name: upload.name, sizeBytes: blob.size };
 }
 
+/** Delete file bytes staged for removal. Call ONLY after saveStore()
+ *  has succeeded: deleting earlier would leave the persisted rows
+ *  pointing at missing bytes if the save then failed (e.g. quota),
+ *  because saveStore rolls the in-memory store back on failure. */
+async function deleteStagedBlobs(
+  keys: Iterable<string | null | undefined>,
+): Promise<void> {
+  for (const key of new Set(keys)) await deleteBlob(key);
+}
+
+/** Run a mutation (uploads + row changes), persist it, and only then
+ *  delete the staged old bytes. On any failure the old bytes stay
+ *  untouched and any freshly uploaded bytes are cleaned up, so a
+ *  quota failure can neither dangle a row nor orphan a new file. */
+async function commitStaged(args: {
+  oldKeys?: (string | null | undefined)[];
+  freshKeys?: string[];
+  work: () => void | Promise<void>;
+}): Promise<void> {
+  try {
+    await args.work();
+    saveStore();
+  } catch (e) {
+    await deleteStagedBlobs(args.freshKeys ?? []);
+    throw e;
+  }
+  await deleteStagedBlobs(args.oldKeys ?? []);
+}
+
 function required(value: string, message: string): string {
   const trimmed = value.trim();
   if (!trimmed) throw new Error(message);
@@ -269,22 +298,26 @@ export const api = {
 
   async deleteProject(args: { id: number }) {
     const db = store();
-    for (const f of db.attachments.filter((a) => a.projectId === args.id)) {
-      await deleteBlob(f.blobKey);
-    }
-    for (const b of db.benchmarks.filter((b) => b.projectId === args.id)) {
-      await deleteBlob(b.photoBlobKey);
-    }
-    db.benchmarks = db.benchmarks.filter((b) => b.projectId !== args.id);
-    db.attachments = db.attachments.filter((a) => a.projectId !== args.id);
-    db.projectEvents = db.projectEvents.filter((e) => e.projectId !== args.id);
-    db.points = db.points.filter((p) => p.projectId !== args.id);
-    db.expenses = (db.expenses ?? []).filter((e) => e.projectId !== args.id);
-    for (const rows of [db.notes, db.tasks, db.jobs, db.calculations, db.siteNotes]) {
-      for (const r of rows) if (r.projectId === args.id) r.projectId = null;
-    }
-    db.projects = db.projects.filter((p) => p.id !== args.id);
-    saveStore();
+    // Stage the file bytes; they are deleted only after the row
+    // deletion is persisted, so a quota failure keeps both intact.
+    const oldKeys = [
+      ...db.attachments.filter((a) => a.projectId === args.id).map((a) => a.blobKey),
+      ...db.benchmarks.filter((b) => b.projectId === args.id).map((b) => b.photoBlobKey),
+    ];
+    await commitStaged({
+      oldKeys,
+      work: () => {
+        db.benchmarks = db.benchmarks.filter((b) => b.projectId !== args.id);
+        db.attachments = db.attachments.filter((a) => a.projectId !== args.id);
+        db.projectEvents = db.projectEvents.filter((e) => e.projectId !== args.id);
+        db.points = db.points.filter((p) => p.projectId !== args.id);
+        db.expenses = (db.expenses ?? []).filter((e) => e.projectId !== args.id);
+        for (const rows of [db.notes, db.tasks, db.jobs, db.calculations, db.siteNotes]) {
+          for (const r of rows) if (r.projectId === args.id) r.projectId = null;
+        }
+        db.projects = db.projects.filter((p) => p.id !== args.id);
+      },
+    });
     return { ok: true as const };
   },
 
@@ -635,9 +668,12 @@ export const api = {
   async purgeLibraryItem(args: { id: number }) {
     const db = store();
     const row = db.library.find((l) => l.id === args.id);
-    db.library = db.library.filter((l) => l.id !== args.id);
-    saveStore();
-    await deleteBlob(row?.blobKey);
+    await commitStaged({
+      oldKeys: [row?.blobKey],
+      work: () => {
+        db.library = db.library.filter((l) => l.id !== args.id);
+      },
+    });
     return { ok: true as const };
   },
 
@@ -647,16 +683,23 @@ export const api = {
   } & UploadInput) {
     const db = store();
     const name = required(args.name, "اسم الملف مطلوب");
-    const saved = await putUpload("library", { ...args, name });
-    const id = nextId(db, "library");
-    db.library.push({
-      id, name, folder: args.folder, kind: args.kind,
-      link: "", sizeLabel: "", blobKey: saved.key,
-      mimeType: saved.mimeType, sizeBytes: saved.sizeBytes,
-      notesJson: null, isExample: false, deletedAt: null,
-      createdAt: nowIso(),
+    const freshKeys: string[] = [];
+    let id = 0;
+    await commitStaged({
+      freshKeys,
+      work: async () => {
+        const saved = await putUpload("library", { ...args, name });
+        freshKeys.push(saved.key);
+        id = nextId(db, "library");
+        db.library.push({
+          id, name, folder: args.folder, kind: args.kind,
+          link: "", sizeLabel: "", blobKey: saved.key,
+          mimeType: saved.mimeType, sizeBytes: saved.sizeBytes,
+          notesJson: null, isExample: false, deletedAt: null,
+          createdAt: nowIso(),
+        });
+      },
     });
-    saveStore();
     return { id };
   },
 
@@ -775,14 +818,21 @@ export const api = {
       throw new Error("المشروع غير موجود.");
     }
     const name = required(args.name, "اسم الملف مطلوب");
-    const saved = await putUpload("attachments", { ...args, name });
-    const id = nextId(db, "attachments");
-    db.attachments.push({
-      id, projectId: args.projectId, name, mimeType: saved.mimeType,
-      sizeBytes: saved.sizeBytes, blobKey: saved.key, createdAt: nowIso(),
+    const freshKeys: string[] = [];
+    let id = 0;
+    await commitStaged({
+      freshKeys,
+      work: async () => {
+        const saved = await putUpload("attachments", { ...args, name });
+        freshKeys.push(saved.key);
+        id = nextId(db, "attachments");
+        db.attachments.push({
+          id, projectId: args.projectId, name, mimeType: saved.mimeType,
+          sizeBytes: saved.sizeBytes, blobKey: saved.key, createdAt: nowIso(),
+        });
+        logProjectEvent(db, args.projectId, "attachment-added", name);
+      },
     });
-    logProjectEvent(db, args.projectId, "attachment-added", name);
-    saveStore();
     return { id };
   },
 
@@ -790,11 +840,15 @@ export const api = {
     const db = store();
     const row = db.attachments.find((a) => a.id === args.id);
     if (row) {
-      db.attachments = db.attachments.filter((a) => a.id !== args.id);
-      saveStore();
-      await deleteBlob(row.blobKey);
-      logProjectEvent(db, row.projectId, "attachment-deleted", row.name);
-      saveStore();
+      // One persisted change (row + event), then the bytes go: the
+      // old two-save order could delete the bytes and then fail.
+      await commitStaged({
+        oldKeys: [row.blobKey],
+        work: () => {
+          db.attachments = db.attachments.filter((a) => a.id !== args.id);
+          logProjectEvent(db, row.projectId, "attachment-deleted", row.name);
+        },
+      });
     }
     return { ok: true as const };
   },
@@ -815,47 +869,57 @@ export const api = {
       ? db.benchmarks.find((b) => b.id === args.id)
       : undefined;
     if (args.id && !existing) throw new Error("البنش مارك غير موجود.");
-    let photoBlobKey = existing?.photoBlobKey ?? null;
-    let photoMimeType = existing?.photoMimeType ?? null;
-    let photoName = existing?.photoName ?? "";
-    if (args.photo) {
-      const saved = await putUpload("benchmarks", args.photo);
-      await deleteBlob(photoBlobKey);
-      photoBlobKey = saved.key;
-      photoMimeType = saved.mimeType;
-      photoName = saved.name;
-    } else if (args.removePhoto) {
-      await deleteBlob(photoBlobKey);
-      photoBlobKey = null;
-      photoMimeType = null;
-      photoName = "";
-    }
-    const values = {
-      projectId: args.projectId,
-      name: required(args.name, "اسم البنش مارك مطلوب"),
-      kind: args.kind, status: args.status,
-      e: args.e, n: args.n, z: args.z,
-      description: args.description.trim(),
-      photoBlobKey, photoMimeType, photoName, updatedAt: nowIso(),
-    };
+    const name = required(args.name, "اسم البنش مارك مطلوب");
+    const oldKeys: (string | null | undefined)[] = [];
+    const freshKeys: string[] = [];
     let id = args.id ?? 0;
-    if (args.id && existing) {
-      Object.assign(existing, values);
-    } else {
-      id = nextId(db, "benchmarks");
-      db.benchmarks.push({ id, ...values, createdAt: nowIso() });
-      logProjectEvent(db, args.projectId, "benchmark-added", values.name);
-    }
-    saveStore();
+    await commitStaged({
+      oldKeys, freshKeys,
+      work: async () => {
+        let photoBlobKey = existing?.photoBlobKey ?? null;
+        let photoMimeType = existing?.photoMimeType ?? null;
+        let photoName = existing?.photoName ?? "";
+        if (args.photo) {
+          const saved = await putUpload("benchmarks", args.photo);
+          freshKeys.push(saved.key);
+          oldKeys.push(photoBlobKey);
+          photoBlobKey = saved.key;
+          photoMimeType = saved.mimeType;
+          photoName = saved.name;
+        } else if (args.removePhoto) {
+          oldKeys.push(photoBlobKey);
+          photoBlobKey = null;
+          photoMimeType = null;
+          photoName = "";
+        }
+        const values = {
+          projectId: args.projectId, name,
+          kind: args.kind, status: args.status,
+          e: args.e, n: args.n, z: args.z,
+          description: args.description.trim(),
+          photoBlobKey, photoMimeType, photoName, updatedAt: nowIso(),
+        };
+        if (args.id && existing) {
+          Object.assign(existing, values);
+        } else {
+          id = nextId(db, "benchmarks");
+          db.benchmarks.push({ id, ...values, createdAt: nowIso() });
+          logProjectEvent(db, args.projectId, "benchmark-added", values.name);
+        }
+      },
+    });
     return { id };
   },
 
   async deleteBenchmark(args: { id: number }) {
     const db = store();
     const row = db.benchmarks.find((b) => b.id === args.id);
-    db.benchmarks = db.benchmarks.filter((b) => b.id !== args.id);
-    saveStore();
-    await deleteBlob(row?.photoBlobKey);
+    await commitStaged({
+      oldKeys: [row?.photoBlobKey],
+      work: () => {
+        db.benchmarks = db.benchmarks.filter((b) => b.id !== args.id);
+      },
+    });
     return { ok: true as const };
   },
 
@@ -874,65 +938,75 @@ export const api = {
       ? db.siteNotes.find((n) => n.id === args.id)
       : undefined;
     if (args.id && !existing) throw new Error("ملاحظة الموقع غير موجودة.");
-    let photoBlobKey = existing?.photoBlobKey ?? null;
-    let photoMimeType = existing?.photoMimeType ?? null;
-    let photoName = existing?.photoName ?? "";
-    if (args.photo) {
-      const saved = await putUpload("site-notes", args.photo);
-      await deleteBlob(photoBlobKey);
-      photoBlobKey = saved.key;
-      photoMimeType = saved.mimeType;
-      photoName = saved.name;
-    } else if (args.removePhoto) {
-      await deleteBlob(photoBlobKey);
-      photoBlobKey = null;
-      photoMimeType = null;
-      photoName = "";
-    }
-    let audioBlobKey = existing?.audioBlobKey ?? null;
-    let audioMimeType = existing?.audioMimeType ?? null;
-    let audioName = existing?.audioName ?? "";
-    let audioDurationSecs = existing?.audioDurationSecs ?? null;
-    if (args.audio) {
-      const saved = await putUpload("site-notes", args.audio);
-      await deleteBlob(audioBlobKey);
-      audioBlobKey = saved.key;
-      audioMimeType = saved.mimeType;
-      audioName = saved.name;
-      audioDurationSecs = args.audioDurationSecs ?? null;
-    } else if (args.removeAudio) {
-      await deleteBlob(audioBlobKey);
-      audioBlobKey = null;
-      audioMimeType = null;
-      audioName = "";
-      audioDurationSecs = null;
-    }
-    const values = {
-      projectId: args.projectId,
-      title: required(args.title, "عنوان ملاحظة الموقع مطلوب"),
-      body: args.body, reminderDate: args.reminderDate,
-      photoBlobKey, photoMimeType, photoName,
-      audioBlobKey, audioMimeType, audioName, audioDurationSecs,
-      updatedAt: nowIso(),
-    };
+    const title = required(args.title, "عنوان ملاحظة الموقع مطلوب");
+    const oldKeys: (string | null | undefined)[] = [];
+    const freshKeys: string[] = [];
     let id = args.id ?? 0;
-    if (args.id && existing) {
-      Object.assign(existing, values);
-    } else {
-      id = nextId(db, "siteNotes");
-      db.siteNotes.push({ id, ...values, createdAt: nowIso() });
-    }
-    saveStore();
+    await commitStaged({
+      oldKeys, freshKeys,
+      work: async () => {
+        let photoBlobKey = existing?.photoBlobKey ?? null;
+        let photoMimeType = existing?.photoMimeType ?? null;
+        let photoName = existing?.photoName ?? "";
+        if (args.photo) {
+          const saved = await putUpload("site-notes", args.photo);
+          freshKeys.push(saved.key);
+          oldKeys.push(photoBlobKey);
+          photoBlobKey = saved.key;
+          photoMimeType = saved.mimeType;
+          photoName = saved.name;
+        } else if (args.removePhoto) {
+          oldKeys.push(photoBlobKey);
+          photoBlobKey = null;
+          photoMimeType = null;
+          photoName = "";
+        }
+        let audioBlobKey = existing?.audioBlobKey ?? null;
+        let audioMimeType = existing?.audioMimeType ?? null;
+        let audioName = existing?.audioName ?? "";
+        let audioDurationSecs = existing?.audioDurationSecs ?? null;
+        if (args.audio) {
+          const saved = await putUpload("site-notes", args.audio);
+          freshKeys.push(saved.key);
+          oldKeys.push(audioBlobKey);
+          audioBlobKey = saved.key;
+          audioMimeType = saved.mimeType;
+          audioName = saved.name;
+          audioDurationSecs = args.audioDurationSecs ?? null;
+        } else if (args.removeAudio) {
+          oldKeys.push(audioBlobKey);
+          audioBlobKey = null;
+          audioMimeType = null;
+          audioName = "";
+          audioDurationSecs = null;
+        }
+        const values = {
+          projectId: args.projectId, title,
+          body: args.body, reminderDate: args.reminderDate,
+          photoBlobKey, photoMimeType, photoName,
+          audioBlobKey, audioMimeType, audioName, audioDurationSecs,
+          updatedAt: nowIso(),
+        };
+        if (args.id && existing) {
+          Object.assign(existing, values);
+        } else {
+          id = nextId(db, "siteNotes");
+          db.siteNotes.push({ id, ...values, createdAt: nowIso() });
+        }
+      },
+    });
     return { id };
   },
 
   async deleteSiteNote(args: { id: number }) {
     const db = store();
     const row = db.siteNotes.find((n) => n.id === args.id);
-    db.siteNotes = db.siteNotes.filter((n) => n.id !== args.id);
-    saveStore();
-    await deleteBlob(row?.photoBlobKey);
-    await deleteBlob(row?.audioBlobKey);
+    await commitStaged({
+      oldKeys: [row?.photoBlobKey, row?.audioBlobKey],
+      work: () => {
+        db.siteNotes = db.siteNotes.filter((n) => n.id !== args.id);
+      },
+    });
     return { ok: true as const };
   },
 
@@ -942,19 +1016,26 @@ export const api = {
   }) {
     const db = store();
     const s = db.settings;
-    if (args.logo) {
-      if (!args.logo.mimeType.startsWith("image/")) {
-        throw new Error("شعار الشركة يجب أن يكون صورة.");
-      }
-      const saved = await putUpload("company", args.logo);
-      await deleteBlob(s.companyLogoBlobKey);
-      s.companyLogoBlobKey = saved.key;
-    } else if (args.removeLogo) {
-      await deleteBlob(s.companyLogoBlobKey);
-      s.companyLogoBlobKey = null;
+    if (args.logo && !args.logo.mimeType.startsWith("image/")) {
+      throw new Error("شعار الشركة يجب أن يكون صورة.");
     }
-    s.companyName = args.companyName.trim();
-    saveStore();
+    const oldKeys: (string | null | undefined)[] = [];
+    const freshKeys: string[] = [];
+    await commitStaged({
+      oldKeys, freshKeys,
+      work: async () => {
+        if (args.logo) {
+          const saved = await putUpload("company", args.logo);
+          freshKeys.push(saved.key);
+          oldKeys.push(s.companyLogoBlobKey);
+          s.companyLogoBlobKey = saved.key;
+        } else if (args.removeLogo) {
+          oldKeys.push(s.companyLogoBlobKey);
+          s.companyLogoBlobKey = null;
+        }
+        s.companyName = args.companyName.trim();
+      },
+    });
     return { ok: true as const };
   },
 
@@ -1110,14 +1191,17 @@ export const api = {
 
     // File bytes are not part of the JSON backup (same as the Muse
     // version): restored records keep their metadata, files must be
-    // re-uploaded. Old local files are removed.
+    // re-uploaded. Old local files are staged here and removed only
+    // after the imported store is persisted (below): deleting them
+    // first would dangle every current row if the save then failed
+    // on quota and rolled back. The company logo is not staged —
+    // import keeps the current logo, as before.
     const oldKeys = [
       ...db.attachments.map((a) => a.blobKey),
       ...db.library.map((l) => l.blobKey),
       ...db.benchmarks.map((x) => x.photoBlobKey),
       ...db.siteNotes.flatMap((n) => [n.photoBlobKey, n.audioBlobKey]),
     ];
-    for (const key of oldKeys) await deleteBlob(key);
 
     const clients = rows("clients");
     const projects = rows("projects");
@@ -1285,7 +1369,11 @@ export const api = {
     db.settings.lastBackupAt = b.exportedAt ? date(b.exportedAt) : nowIso();
 
     resyncIds(db);
+    // Persist first; only a successful import may delete old bytes.
+    // If saveStore throws (quota), it rolls the store back and the
+    // staged bytes above are still there for the restored rows.
     saveStore();
+    await deleteStagedBlobs(oldKeys);
     return {
       projects: db.projects.length,
       points: db.points.length,

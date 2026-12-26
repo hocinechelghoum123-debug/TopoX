@@ -1,3 +1,7 @@
+// @ts-expect-error -- no @types/node in this repo; Vite runs the config in Node.
+import { createHash } from "node:crypto";
+// @ts-expect-error -- see above.
+import { readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, type Plugin } from "vite";
@@ -24,31 +28,56 @@ const ICONS: Record<string, string> = {
 };
 
 function topoxPwa(): Plugin {
+  let root = ".";
+  let publicDir = "public";
   return {
     name: "topox-pwa",
     apply: "build",
+    configResolved(config) {
+      root = config.root;
+      publicDir = config.publicDir;
+    },
     generateBundle(_options, bundle) {
       const assets = Object.keys(bundle)
         .filter((name) => !name.endsWith(".map"))
         .map((name) => `/${name}`)
         .sort();
-      const precache = [
+      const precache = [...new Set([
         "/", "/index.html", "/landing", "/manifest.webmanifest", "/favicon.svg", "/boot-watchdog.js",
         "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png",
         "/apple-touch-icon.png",
         "/engine/dist/libredwg-web.js", "/engine/wasm/libredwg-web.js",
         "/engine/libredwg-wasm-gzip.js",
         ...assets,
-      ];
-      // FNV-1a over the precache list: any asset change = new cache.
-      let hash = 0x811c9dc5;
-      for (const ch of precache.join("|")) {
-        hash ^= ch.codePointAt(0) ?? 0;
-        hash = Math.imul(hash, 0x01000193) >>> 0;
+      ])];
+      // Content hash for the shell cache version: hash the BYTES of
+      // every precached file, not just its name. Hashed bundle chunks
+      // change name when they change, but the unhashed entries (the
+      // embedded DWG engine, boot-watchdog, manifest, icons, shell
+      // HTML) do not -- a name-only hash would keep serving the stale
+      // shell cache after such a file changed. The worker template
+      // itself is hashed too (below), so a handler change also rolls
+      // the cache.
+      const contentOf = (url: string): string | Uint8Array | null => {
+        if (url === "/" || url === "/index.html" || url === "/landing") {
+          try { return readFileSync(`${root}/index.html`); } catch { return null; }
+        }
+        const icon = ICONS[url.slice(1)];
+        if (icon) return icon;
+        const entry = bundle[url.slice(1)];
+        if (entry) return "code" in entry ? entry.code : entry.source;
+        try { return readFileSync(`${publicDir}${url}`); } catch { return null; }
+      };
+      const hash = createHash("sha256");
+      for (const url of precache) {
+        hash.update(url);
+        hash.update("\0");
+        const content = contentOf(url);
+        if (content !== null) hash.update(content);
+        hash.update("\0");
       }
-      const version = hash.toString(16).padStart(8, "0");
-      const source = `// TOPOX service worker (generated, version ${version}).
-const VERSION = ${JSON.stringify(version)};
+      const template = `// TOPOX service worker (generated, version __TOPOX_SW_VERSION__).
+const VERSION = "__TOPOX_SW_VERSION__";
 const SHELL = "topox-shell-" + VERSION;
 const RUNTIME = "topox-runtime-v1";
 const ENGINES = "topox-engines-v1";
@@ -84,13 +113,30 @@ self.addEventListener("message", (event) => {
     event.waitUntil((async () => {
       const cache = await caches.open(ENGINES);
       const results = [];
-      for (const url of data.urls) {
+      // Allowlist: only the embedded same-origin engine files and the
+      // pinned CDN engine/font hosts may be written into the cache
+      // through this message -- never an arbitrary URL.
+      const allowed = (raw) => {
+        if (typeof raw !== "string") return null;
+        let parsed;
+        try { parsed = new URL(raw, self.location.origin); } catch (e) { return null; }
+        if (parsed.username || parsed.password) return null;
+        if (parsed.origin === self.location.origin) {
+          return parsed.pathname.startsWith("/engine/") ? parsed.href : null;
+        }
+        return parsed.protocol === "https:" && ENGINE_HOSTS.includes(parsed.hostname)
+          ? parsed.href
+          : null;
+      };
+      for (const url of data.urls.slice(0, 32)) {
         try {
-          const hit = await cache.match(url);
+          const target = allowed(url);
+          if (!target) throw new Error("URL not allowed");
+          const hit = await cache.match(target);
           if (!hit) {
-            const res = await fetch(url, { mode: "cors" });
+            const res = await fetch(target, { mode: "cors" });
             if (!res.ok) throw new Error("HTTP " + res.status);
-            await cache.put(url, res);
+            await cache.put(target, res);
           }
           results.push({ url, ok: true });
         } catch (e) {
@@ -131,8 +177,13 @@ self.addEventListener("fetch", (event) => {
     event.respondWith((async () => {
       try {
         const res = await fetch(request);
-        const cache = await caches.open(SHELL);
-        cache.put("/index.html", res.clone()).catch(() => {});
+        // Only a successful shell may replace the cached one: an
+        // error page (404/500 during a deploy) must not poison the
+        // offline fallback.
+        if (res.ok) {
+          const cache = await caches.open(SHELL);
+          cache.put("/index.html", res.clone()).catch(() => {});
+        }
         return res;
       } catch (e) {
         const cache = await caches.open(SHELL);
@@ -163,6 +214,9 @@ self.addEventListener("fetch", (event) => {
   }
 });
 `;
+      hash.update(template);
+      const version = hash.digest("hex").slice(0, 16);
+      const source = template.replaceAll("__TOPOX_SW_VERSION__", version);
       this.emitFile({ type: "asset", fileName: "sw.js", source });
       for (const [fileName, b64] of Object.entries(ICONS)) {
         this.emitFile({
