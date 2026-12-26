@@ -2540,7 +2540,7 @@ ${all.join(", ")}`,
       )}
       <div className={drawing
         ? "flex min-h-0 flex-1 flex-col overflow-y-auto"
-        : "min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+24px)] pt-4"}>
+        : "min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+112px)] pt-4"}>
         <label
           htmlFor="topox-cad-file"
           aria-label={t("اختر ملف DXF أو DWG")}
@@ -5081,6 +5081,33 @@ ${all.join(", ")}`,
           </>
         )}
       </div>
+      {!drawing && !busy && (
+        <label
+          htmlFor="topox-cad-file"
+          role="button"
+          tabIndex={0}
+          aria-label={t3(L("إضافة ملف DWG أو DXF", "Ajouter un fichier DWG ou DXF", "Add a DWG or DXF file"))}
+          onClick={() => log(t("فتح منتقي الملفات"))}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              fileRef.current?.click();
+            }
+          }}
+          className="fixed end-4 z-40 flex min-h-16 cursor-pointer items-center gap-3 rounded-full bg-[#0B5D3B] py-2 pe-5 ps-2 text-white shadow-[0_12px_32px_rgba(11,93,59,0.38)] ring-1 ring-white/25 transition active:scale-95"
+          style={{ bottom: "calc(env(safe-area-inset-bottom) + 20px)" }}
+        >
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)]">
+            <Plus size={30} strokeWidth={2.6} aria-hidden />
+          </span>
+          <span className="leading-tight">
+            <span className="block text-base font-black">
+              {t3(L("إضافة ملف", "Ajouter un fichier", "Add file"))}
+            </span>
+            <span className="num block text-xs font-bold text-white/80">DWG · DXF</span>
+          </span>
+        </label>
+      )}
       {promptReq && (
         <PromptDialog
           request={promptReq}
