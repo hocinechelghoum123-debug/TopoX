@@ -42,8 +42,8 @@ const FR_BASE: Record<string, string> = {
     "Notes de terrain et tâches quotidiennes liées à vos projets.",
   "بنود × أسعار بالدينار مع المجاميع، وجرد الأجهزة مع تنبيه مواعيد المعايرة.":
     "Articles × prix en dinars avec totaux, et inventaire des équipements avec alertes d'étalonnage.",
-  "ملفاتك ومجلداتك، وكروكي سريع باللمس من الزر الأوسط أسفل الشاشة.":
-    "Vos fichiers et dossiers, et un croquis rapide au doigt depuis le bouton central en bas.",
+  "ملفاتك ومجلداتك، وكروكي سريع باللمس من زر الإجراءات السريعة.":
+    "Vos fichiers et dossiers, et un croquis rapide au doigt depuis le bouton d'actions rapides.",
   "فهمت، شكراً": "Compris, merci",
   "يوم متبقٍ": "jour restant",
   "انتهت التجربة": "Essai terminé",

@@ -92,7 +92,7 @@ function HelpSheet({ onClose, go }: { onClose: () => void; go: (r: Route) => voi
     },
     {
       icon: "library", title: t("المكتبة"),
-      body: t("ملفاتك ومجلداتك، وكروكي سريع باللمس من الزر الأوسط أسفل الشاشة."),
+      body: t("ملفاتك ومجلداتك، وكروكي سريع باللمس من زر الإجراءات السريعة."),
       route: { kind: "library" },
     },
   ];

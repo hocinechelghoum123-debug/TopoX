@@ -4,16 +4,15 @@
 // reports/, settings/) — P0 modularisation, behaviour unchanged.
 // Heavy screens (DXF/DWG, calculators, reports, settings) are lazy-loaded.
 
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
-  ChartColumn, FileText, FolderOpen, History, Layers, LayoutGrid, PenLine, Search, X,
+  ChartColumn, FileText, FolderOpen, Layers, PenLine, Search,
 } from "lucide-react";
 import { api } from "./api";
 import { LangProvider, isLang, translate, useT, type Lang } from "./i18n";
 import {
-  formatDateTime, mergePrefs, num, proFeaturesLocked, setDigitMode,
-  type Sketch, type State,
+  mergePrefs, proFeaturesLocked, setDigitMode, type State,
 } from "./lib";
 import { routeFromHash, routeKey, routeToHash, type Route } from "./shared/route";
 import { Home, FloatingButton } from "./home/Home";
@@ -441,7 +440,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
           the reader has its own tool bars, and the header back button
           (file list) / close-file ✕ (drawing) lead back home. */}
       {route.kind !== "dxf" && (
-        <BottomNav tab={tab} go={go} sketches={state.sketches} />
+        <BottomNav tab={tab} go={go} />
       )}
     </div>
   );
@@ -465,50 +464,26 @@ const NAV_SHORT: Record<Lang, Record<string, string>> = {
   },
 };
 
-function BottomNav({ tab, go, sketches }: { tab: string; go: (r: Route) => void; sketches: Sketch[] }) {
+function BottomNav({ tab, go }: { tab: string; go: (r: Route) => void }) {
   const { t, lang } = useT();
   const short = NAV_SHORT[lang];
-  // Pressing «رسم» pops a small menu above the bar (new / continue last /
-  // all sketches) instead of navigating straight away.
-  const [menuOpen, setMenuOpen] = useState(false);
-  const sketchBtnRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const lastSketch = sketches[0] ?? null;
-  const sketchActive = tab === "sketch" || menuOpen;
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    menuRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMenuOpen(false);
-        sketchBtnRef.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [menuOpen]);
-
-  const choose = (route: Route) => {
-    setMenuOpen(false);
-    go(route);
-  };
   const item = (
     key: string, ariaLabel: string, icon: ReactNode, route: Route,
+    active = tab === key,
   ) => (
     <button
       key={key}
       type="button"
-      onClick={() => choose(route)}
+      onClick={() => go(route)}
       aria-label={ariaLabel}
-      aria-current={tab === key ? "page" : undefined}
+      aria-current={active ? "page" : undefined}
       className={`flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-0 py-1.5 text-[10.5px] font-semibold transition active:scale-95 sm:text-[11px] ${
-        tab === key
+        active
           ? "bg-[var(--success)]/12 text-[var(--success)]"
           : "text-[var(--dim)] hover:bg-[var(--surface-alt)] hover:text-[var(--text)]"
       }`}
     >
-      <span className={`flex h-8 w-10 items-center justify-center rounded-full ${tab === key ? "bg-[var(--success)]/16" : ""}`}>
+      <span className={`flex h-8 w-10 items-center justify-center rounded-full ${active ? "bg-[var(--success)]/16" : ""}`}>
         {icon}
       </span>
       <span dir={key === "dxf" ? "ltr" : undefined} className="max-w-full truncate whitespace-nowrap leading-tight">
@@ -516,118 +491,22 @@ function BottomNav({ tab, go, sketches }: { tab: string; go: (r: Route) => void;
       </span>
     </button>
   );
-  const option = (
-    icon: ReactNode, title: string, subtitle: string,
-    route: Route | null, solid = false,
-  ) => (
-    <button
-      type="button"
-      role="menuitem"
-      disabled={route === null}
-      onClick={() => { if (route) choose(route); }}
-      aria-label={title}
-      className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-start transition hover:bg-[var(--surface-alt)] active:scale-[0.99] disabled:opacity-45"
-    >
-      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${
-        solid
-          ? "bg-[var(--navy-2)] text-[var(--on-navy)] shadow-sm"
-          : "bg-[var(--success)]/16 text-[var(--success)]"
-      }`}>
-        {icon}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-bold leading-snug text-[var(--text)]">{title}</span>
-        <span className="block break-words text-sm leading-snug text-[var(--dim)]">{subtitle}</span>
-      </span>
-    </button>
-  );
   return (
-    <>
-      {menuOpen && (
-        <>
-          <button
-            type="button"
-            aria-label={t("إغلاق")}
-            onClick={() => setMenuOpen(false)}
-            className="no-print fixed inset-0 z-40 cursor-default bg-black/25"
-          />
-          <div
-            ref={menuRef}
-            tabIndex={-1}
-            role="menu"
-            aria-label={t("قائمة الرسم")}
-            className="sketch-menu-pop no-print fixed inset-x-4 bottom-safe-offset-24 z-50 mx-auto max-w-sm rounded-[20px] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] outline-none"
-          >
-            <div className="flex items-center justify-between px-3 pb-1 pt-1.5">
-              <span className="font-bold text-[var(--text)]">{t("رسم سريع")}</span>
-              <button
-                type="button"
-                aria-label={t("إغلاق")}
-                onClick={() => setMenuOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--dim)] ring-1 ring-[var(--border)] active:scale-95"
-              >
-                <X size={18} aria-hidden />
-              </button>
-            </div>
-            {option(
-              <PenLine size={21} aria-hidden />,
-              t("كروكي جديد"),
-              t("ابدأ كروكياً ميدانياً جديداً"),
-              { kind: "sketch", id: null, nonce: Date.now() },
-              true,
-            )}
-            {option(
-              <History size={21} aria-hidden />,
-              t("متابعة آخر كروكي"),
-              lastSketch
-                ? `${lastSketch.name} · ${formatDateTime(lang, lastSketch.updatedAt)}`
-                : t("لا يوجد كروكي محفوظ بعد"),
-              lastSketch ? { kind: "sketch", id: lastSketch.id } : null,
-            )}
-            {option(
-              <LayoutGrid size={21} aria-hidden />,
-              t("كل الكروكيات"),
-              sketches.length > 0
-                ? `${num(sketches.length)} · ${t("عرض كل الكروكيات المحفوظة")}`
-                : t("لا كروكيات بعد"),
-              { kind: "sketches" },
-            )}
-          </div>
-        </>
-      )}
-      <nav
-        aria-label={t("التنقل الرئيسي")}
-        className="no-print fixed inset-x-2 bottom-safe-offset-3 z-30 mx-auto max-w-3xl rounded-[22px] bg-[var(--surface)]/94 p-1.5 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] backdrop-blur-xl sm:inset-x-3 lg:max-w-2xl"
-      >
-        <div className="flex items-stretch gap-0.5">
-          {item("home", t("المشاريع"), <FolderOpen size={22} aria-hidden />, { kind: "home" })}
-          {item("library", t("المكتبة"), <ChartColumn size={22} aria-hidden />, { kind: "library" })}
-          {/* «رسم» sits flush in the bar, same height/baseline and same
-              neutral style as every other tab — no permanent yellow. */}
-          <button
-            ref={sketchBtnRef}
-            type="button"
-            onClick={() => setMenuOpen((open) => !open)}
-            aria-label={t("رسم سريع")}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            aria-current={tab === "sketch" ? "page" : undefined}
-            className={`flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-0 py-1.5 text-[10.5px] font-semibold transition active:scale-95 sm:text-[11px] ${
-              sketchActive
-                ? "bg-[var(--success)]/12 text-[var(--success)]"
-                : "text-[var(--dim)]"
-            }`}
-          >
-            <span className={`flex h-8 w-10 items-center justify-center rounded-full ${sketchActive ? "bg-[var(--success)]/16" : ""}`}>
-              <PenLine size={22} aria-hidden />
-            </span>
-            <span className="max-w-full truncate whitespace-nowrap leading-tight">{short.sketch}</span>
-          </button>
-          {item("dxf", t("قراءة DXF / DWG"), <Layers size={22} aria-hidden />, { kind: "dxf" })}
-          {item("reports", t("التقارير"), <FileText size={22} aria-hidden />, { kind: "reports" })}
-          {item("search", t("بحث"), <Search size={22} aria-hidden />, { kind: "search" })}
-        </div>
-      </nav>
-    </>
+    <nav
+      aria-label={t("التنقل الرئيسي")}
+      className="no-print fixed inset-x-2 bottom-safe-offset-3 z-30 mx-auto max-w-3xl rounded-[22px] bg-[var(--surface)]/94 p-1.5 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] backdrop-blur-xl sm:inset-x-3 lg:max-w-2xl"
+    >
+      <div className="flex items-stretch gap-0.5">
+        {item("home", t("المشاريع"), <FolderOpen size={22} aria-hidden />, { kind: "home" })}
+        {item("library", t("المكتبة"), <ChartColumn size={22} aria-hidden />, { kind: "library" })}
+        {/* Hocine's request: «رسم» opens the DWG workspace directly,
+            no sketch menu. Quick sketch stays in the floating
+            quick-actions button and the home continue card. */}
+        {item("sketch", t("قراءة DXF / DWG"), <PenLine size={22} aria-hidden />, { kind: "dxf" }, false)}
+        {item("dxf", t("قراءة DXF / DWG"), <Layers size={22} aria-hidden />, { kind: "dxf" })}
+        {item("reports", t("التقارير"), <FileText size={22} aria-hidden />, { kind: "reports" })}
+        {item("search", t("بحث"), <Search size={22} aria-hidden />, { kind: "search" })}
+      </div>
+    </nav>
   );
 }

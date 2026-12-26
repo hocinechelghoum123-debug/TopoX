@@ -36,7 +36,7 @@ const EN_BASE: Record<string, string> = {
   "افتح ملف DXF من AutoCAD أو Covadis: معاينة وطبقات وقياس على المخطط واستخراج النقاط إلى مشروع.": "Open a DXF from AutoCAD or Covadis: preview, layers, measuring on the drawing and extracting points into a project.",
   "ملاحظات ميدانية ومهامك اليومية مرتبطة بمشاريعك.": "Field notes and daily tasks linked to your projects.",
   "بنود × أسعار بالدينار مع المجاميع، وجرد الأجهزة مع تنبيه مواعيد المعايرة.": "Items × prices in dinars with totals, and an equipment inventory with calibration-date alerts.",
-  "ملفاتك ومجلداتك، وكروكي سريع باللمس من الزر الأوسط أسفل الشاشة.": "Your files and folders, and a quick finger sketch from the centre button at the bottom.",
+  "ملفاتك ومجلداتك، وكروكي سريع باللمس من زر الإجراءات السريعة.": "Your files and folders, and a quick finger sketch from the quick-actions button.",
   "فهمت، شكراً": "Got it, thanks",
   "يوم متبقٍ": "day left",
   "انتهت التجربة": "Trial ended",
