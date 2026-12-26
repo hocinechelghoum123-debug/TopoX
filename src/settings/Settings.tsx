@@ -226,6 +226,10 @@ export function SettingsScreen({
 
   const readRestoreFile = async (file: File) => {
     setRestoreMsg("");
+    if (file.size > 32 * 1024 * 1024) {
+      setRestoreMsg(t("ملف النسخة الاحتياطية كبير جداً."));
+      return;
+    }
     try {
       const data: unknown = JSON.parse(await file.text());
       if (!data || typeof data !== "object") throw new Error("bad");

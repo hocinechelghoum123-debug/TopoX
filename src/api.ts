@@ -68,7 +68,7 @@ async function putUpload(
   const blob = decodeUpload(upload.dataBase64, upload.mimeType);
   const key = uploadBlobKey(prefix, upload.name);
   await putBlob(key, blob);
-  return { key, mimeType: upload.mimeType, name: upload.name, sizeBytes: blob.size };
+  return { key, mimeType: blob.type, name: upload.name, sizeBytes: blob.size };
 }
 
 /** Delete file bytes staged for removal. Call ONLY after saveStore()
@@ -1160,12 +1160,26 @@ export const api = {
       "quantityJobs", "quantityItems", "equipment", "library", "sketches",
       "benchmarks", "siteNotes", "expenses", "projectEvents",
     ];
+    let totalRows = 0;
     for (const key of COLLECTION_KEYS) {
       const value = b[key];
       if (value === undefined) continue;
       if (!Array.isArray(value)
         || value.some((r) => !r || typeof r !== "object" || Array.isArray(r))) {
         throw new Error("ملف النسخة الاحتياطية تالف: بيانات غير صالحة، لم يتغيّر شيء.");
+      }
+      // Untrusted backup: bound row counts and string sizes so a
+      // crafted file cannot exhaust memory / localStorage quota.
+      totalRows += value.length;
+      if (value.length > 100_000 || totalRows > 250_000) {
+        throw new Error("ملف النسخة الاحتياطية كبير جداً، لم يتغيّر شيء.");
+      }
+      for (const row of value as Record<string, unknown>[]) {
+        for (const field of Object.values(row)) {
+          if (typeof field === "string" && field.length > 5_000_000) {
+            throw new Error("ملف النسخة الاحتياطية تالف: حقل ضخم، لم يتغيّر شيء.");
+          }
+        }
       }
       const ids = value
         .map((r) => (r as Record<string, unknown>).id)

@@ -4,6 +4,15 @@
 // so every parser is unit-testable with bun test.
 
 import { latLonToUtm, utmToLatLon, utmZoneForLongitude } from "../lib";
+import { inflateRawCapped } from "../shared/inflate";
+
+// Untrusted-file bounds: a crafted KML/KMZ/TXT must not exhaust
+// phone memory (zip bombs, million-coordinate placemarks).
+export const MAX_KML_TEXT_CHARS = 24 * 1024 * 1024;
+export const MAX_KMZ_BYTES = 25 * 1024 * 1024;
+export const MAX_KML_FEATURES = 10_000;
+export const MAX_KML_COORDS = 200_000;
+export const MAX_IMPORTED_POINTS = 50_000;
 
 export interface ImportedPoint {
   name: string;
@@ -90,6 +99,7 @@ export function parsePointText(text: string, order: PointOrder = "auto"): Import
   let header: Map<number, "name" | "e" | "n" | "z" | "code" | "description"> | null = null;
 
   lines.forEach((line, lineIndex) => {
+    if (out.length >= MAX_IMPORTED_POINTS) return;
     const tokens = splitLine(line);
     if (tokens.length === 0) return;
     if (!header && out.length === 0) {
@@ -243,14 +253,15 @@ export function parseKmlFeatures(
   text: string,
   zone?: number,
 ): { features: GeoFeature[]; zone: number } {
+  if (text.length > MAX_KML_TEXT_CHARS) throw new Error("kml-too-large");
   const placemarks = [...text.matchAll(/<Placemark\b[^>]*>([\s\S]*?)<\/Placemark>/gi)];
-  const blocks = placemarks.length > 0
+  const blocks = (placemarks.length > 0
     ? placemarks.map((m) => m[1] ?? "")
-    : [text];
+    : [text]).slice(0, MAX_KML_FEATURES);
   interface Raw { name: string; description: string; kind: GeoFeature["kind"]; coords: GeoCoord[] }
   const raw: Raw[] = [];
   blocks.forEach((block, bi) => {
-    const name = decodeXml(block.match(/<name>([\s\S]*?)<\/name>/i)?.[1] ?? "")
+    const name = decodeXml(block.match(/<name>([\s\S]*?)<\/name>/i)?.[1] ?? "").slice(0, 200)
       || `Feature ${bi + 1}`;
     const description = decodeXml(
       block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] ?? "",
@@ -272,8 +283,9 @@ export function parseKmlFeatures(
       });
     }
     geometries.forEach((geo, gi) => {
+      if (raw.length >= MAX_KML_FEATURES) return;
       const coordText = geo.body.match(/<coordinates>([\s\S]*?)<\/coordinates>/i)?.[1] ?? "";
-      const coords = parseCoordinates(coordText);
+      const coords = parseCoordinates(coordText).slice(0, MAX_KML_COORDS);
       if (coords.length === 0) return;
       raw.push({
         name: geometries.length > 1 ? `${name} (${gi + 1})` : name,
@@ -283,6 +295,11 @@ export function parseKmlFeatures(
       });
     });
   });
+  let coordBudget = MAX_KML_COORDS;
+  for (const f of raw) {
+    f.coords = f.coords.slice(0, Math.max(0, coordBudget));
+    coordBudget -= f.coords.length;
+  }
   const firstLon = raw[0]?.coords[0]?.lon;
   const useZone = zone && zone >= 1 && zone <= 60
     ? zone
@@ -363,7 +380,9 @@ function zipEntries(bytes: Uint8Array): ZipEntry[] {
   let offset = view.getUint32(eocd + 16, true);
   const entries: ZipEntry[] = [];
   const decoder = new TextDecoder();
+  if (count > 10_000) throw new Error("not-zip");
   for (let i = 0; i < count; i++) {
+    if (offset + 46 > bytes.length) break;
     if (view.getUint32(offset, true) !== 0x02014b50) break;
     const method = view.getUint16(offset + 10, true);
     const compressedSize = view.getUint32(offset + 20, true);
@@ -379,13 +398,12 @@ function zipEntries(bytes: Uint8Array): ZipEntry[] {
 }
 
 async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([data as BlobPart]).stream()
-    .pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  return inflateRawCapped(data, MAX_KML_TEXT_CHARS);
 }
 
 /** Extract the KML document text from a KMZ (zipped KML) file. */
 export async function extractKmzKml(bytes: Uint8Array): Promise<string> {
+  if (bytes.length > MAX_KMZ_BYTES) throw new Error("kmz-too-large");
   const entries = zipEntries(bytes);
   const kml = entries.find((e) => /(^|\/)doc\.kml$/i.test(e.name))
     ?? entries.find((e) => /\.kml$/i.test(e.name));
@@ -397,6 +415,7 @@ export async function extractKmzKml(bytes: Uint8Array): Promise<string> {
   const extraLen = view.getUint16(local + 28, true);
   const dataStart = local + 30 + nameLen + extraLen;
   const compressed = bytes.slice(dataStart, dataStart + kml.compressedSize);
+  if (compressed.length > MAX_KMZ_BYTES) throw new Error("kmz-too-large");
   const plain = kml.method === 0 ? compressed
     : kml.method === 8 ? await inflateRaw(compressed)
     : null;

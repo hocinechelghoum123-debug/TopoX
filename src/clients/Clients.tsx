@@ -239,7 +239,7 @@ export function ClientDetail({ state, id, go }: { state: State; id: number; go: 
           <div className="flex flex-wrap gap-2">
             {client.phone && (
               <a
-                href={`tel:${client.phone.replace(/\s/g, "")}`}
+                href={`tel:${client.phone.replace(/[^+0-9]/g, "")}`}
                 className="flex min-h-11 items-center gap-2 rounded-full bg-[var(--navy)] px-4 font-bold text-[var(--on-navy)] active:scale-95"
               >
                 <Phone size={17} aria-hidden /> <span className="num">{client.phone}</span>
@@ -247,7 +247,7 @@ export function ClientDetail({ state, id, go }: { state: State; id: number; go: 
             )}
             {client.email && (
               <a
-                href={`mailto:${client.email}`}
+                href={`mailto:${encodeURIComponent(client.email.trim())}`}
                 className="flex min-h-11 items-center gap-2 rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] active:scale-95"
               >
                 <Mail size={17} aria-hidden /> <span className="num">{client.email}</span>

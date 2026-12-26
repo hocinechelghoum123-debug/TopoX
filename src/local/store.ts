@@ -508,7 +508,31 @@ export async function deleteBlob(key: string | null | undefined): Promise<void> 
 
 const urlCache = new Map<string, string>();
 
-/** Object URL for a stored file, or null when the bytes are missing. */
+/** MIME types that may be served inline from a blob: URL.
+ *  A blob: URL inherits the app origin, so opening an uploaded
+ *  HTML/SVG/XML/JS file as a document would run its script with
+ *  full access to localStorage/IndexedDB (stored XSS via a file a
+ *  colleague sent). Anything not on this list is re-wrapped as
+ *  application/octet-stream, so the browser downloads it instead
+ *  of rendering/executing it. Raster images, PDF, audio and video
+ *  keep their inline preview; SVG deliberately does not. */
+const INLINE_SAFE_MIME = new Set([
+  "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif",
+  "image/bmp", "image/x-icon", "image/vnd.microsoft.icon",
+  "application/pdf",
+  "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/x-wav",
+  "audio/webm", "audio/aac", "audio/flac",
+  "video/mp4", "video/webm", "video/ogg",
+]);
+
+export function safeBlobMimeType(mimeType: string | null | undefined): string {
+  const clean = (mimeType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return INLINE_SAFE_MIME.has(clean) ? clean : "application/octet-stream";
+}
+
+/** Object URL for a stored file, or null when the bytes are missing.
+ *  The blob is re-wrapped with a safe MIME type (see above) so a
+ *  stored file can never execute as a same-origin document. */
 export async function blobUrl(key: string | null): Promise<string | null> {
   if (!key) return null;
   const cached = urlCache.get(key);
@@ -516,7 +540,9 @@ export async function blobUrl(key: string | null): Promise<string | null> {
   try {
     const blob = await idbTx<Blob | undefined>("readonly", (s) => s.get(key));
     if (!blob) return null;
-    const url = URL.createObjectURL(blob);
+    const safe = safeBlobMimeType(blob.type);
+    const served = safe === blob.type ? blob : new Blob([blob], { type: safe });
+    const url = URL.createObjectURL(served);
     urlCache.set(key, url);
     return url;
   } catch {
@@ -546,7 +572,7 @@ export function decodeUpload(dataBase64: string, mimeType: string): Blob {
   if (bytes.length > MAX_FILE_BYTES) {
     throw new Error("الملف كبير جداً (الحد 8 MB). صغّر الصورة أو قسّم الملف ثم حاول مرة أخرى.");
   }
-  return new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
+  return new Blob([bytes.buffer as ArrayBuffer], { type: safeBlobMimeType(mimeType) });
 }
 
 /** Safe blob key for an uploaded file (keeps the extension). */

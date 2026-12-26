@@ -3,6 +3,7 @@
 // bearing / distance / start N,E) or a CSV with the same columns.
 // XLSX is a ZIP of XML; this is a small read-only ZIP + sheet parser so
 // no spreadsheet library has to be bundled. Files never leave the device.
+import { inflateRawCapped } from "./shared/inflate";
 
 export interface ImportedTraverseStation {
   name: string;
@@ -136,7 +137,9 @@ function readZipDirectory(buf: ArrayBuffer): ZipEntry[] {
   let offset = view.getUint32(eocd + 16, true);
   const decoder = new TextDecoder();
   const entries: ZipEntry[] = [];
+  if (count > 10_000) throw new Error("الملف ليس XLSX صالحاً.");
   for (let i = 0; i < count; i++) {
+    if (offset + 46 > bytes.length) break;
     if (view.getUint32(offset, true) !== 0x02014b50) break;
     const method = view.getUint16(offset + 10, true);
     const compressedSize = view.getUint32(offset + 20, true);
@@ -169,9 +172,10 @@ async function readZipEntry(buf: ArrayBuffer, entry: ZipEntry): Promise<string> 
   if (!Decomp) {
     throw new Error("هذا المتصفح لا يدعم فك ضغط XLSX. احفظ الملف CSV ثم استورده.");
   }
-  const stream = new Blob([compressed as BlobPart]).stream()
-    .pipeThrough(new Decomp("deflate-raw"));
-  return await new Response(stream).text();
+  void Decomp;
+  // Declared entry.size is attacker-controlled; cap actual output.
+  const plain = await inflateRawCapped(compressed, MAX_ENTRY_BYTES);
+  return new TextDecoder().decode(plain);
 }
 
 function colIndex(ref: string): number {
@@ -218,8 +222,8 @@ async function parseXlsx(buf: ArrayBuffer): Promise<ImportedTraverse> {
   const shared: string[] = [];
   if (sharedXml) {
     const doc = new DOMParser().parseFromString(sharedXml, "application/xml");
-    for (const si of Array.from(doc.getElementsByTagNameNS("*", "si"))) {
-      shared.push(si.textContent ?? "");
+    for (const si of Array.from(doc.getElementsByTagNameNS("*", "si")).slice(0, 100_000)) {
+      shared.push((si.textContent ?? "").slice(0, 10_000));
     }
   }
 
@@ -228,7 +232,7 @@ async function parseXlsx(buf: ArrayBuffer): Promise<ImportedTraverse> {
   const doc = new DOMParser().parseFromString(sheetXml, "application/xml");
   const grid = new Map<string, string>();
   let maxRow = 0;
-  for (const cell of Array.from(doc.getElementsByTagNameNS("*", "c"))) {
+  for (const cell of Array.from(doc.getElementsByTagNameNS("*", "c")).slice(0, 200_000)) {
     const ref = cell.getAttribute("r") ?? "";
     if (!ref) continue;
     const type = cell.getAttribute("t") ?? "";

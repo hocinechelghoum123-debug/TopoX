@@ -212,6 +212,16 @@ export function PlanFilesScreen({
   }, [initialLibraryId]);
 
   const openLocalFile = async (file: File) => {
+    // Untrusted local file: bound what we read into memory.
+    const isPdf = /\.pdf$/i.test(file.name) || file.type === "application/pdf";
+    if (file.size > (isPdf ? 50 : 25) * 1024 * 1024) {
+      setError(t3(L(
+        "الملف كبير جداً للفتح على الهاتف.",
+        "Fichier trop volumineux pour le téléphone.",
+        "File too large to open on the phone.",
+      )));
+      return;
+    }
     setLocalFile(file);
     setError("");
     setStatus(t3(L(`تم اختيار ${file.name} · ${formatBytes(file.size)}`, `${file.name} choisi · ${formatBytes(file.size)}`, `Chose ${file.name} · ${formatBytes(file.size)}`)));

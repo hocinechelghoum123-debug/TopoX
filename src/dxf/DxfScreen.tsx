@@ -2246,6 +2246,10 @@ ${all.join(", ")}`,
             e.target.value = "";
             const at = pendingImageAtRef.current;
             if (!file || !at) return;
+            if (file.size > 2 * 1024 * 1024) {
+              setToolMsg(t3(L("الصورة كبيرة جداً", "Image trop grande", "Image too large")));
+              return;
+            }
             const reader = new FileReader();
             reader.onload = () => {
               const dataUrl = String(reader.result ?? "");
