@@ -1,6 +1,12 @@
 // LibreDWG engine loader, shared by the main thread (dwg.ts fallback)
 // and the conversion worker (dwg-worker.ts).
 //
+// DWG conversion must NEVER need the internet (Hocine, 2026-12-26:
+// opening a DWG file must not require a connection — surveyors work
+// where there is no coverage). So the whole engine ships inside the
+// app, same-origin, and is precached by the service worker: after
+// the first app load/install, DWG files open fully offline.
+//
 // Why same-origin JavaScript: the QA security pass fetched the pinned
 // CDN files, hash-verified them, and executed them from blob: URLs.
 // On Hocine's iPhone (2026-12-26) that path failed with «تعذّر تحميل
@@ -8,26 +14,35 @@
 // (and blob: workers) under a restrictive Content-Security-Policy even
 // when blob: is listed in script-src/worker-src, while the previous
 // plain https import worked on the same phone. So the two engine
-// JavaScript files are now self-hosted unmodified under
-// public/engine/ (see public/engine/NOTICE.txt for source + hashes)
-// and imported same-origin — script-src 'self' covers them, they are
-// precached for offline use, and their bytes are pinned in the repo.
+// JavaScript files are self-hosted unmodified under public/engine/
+// (see public/engine/NOTICE.txt for source + hashes) and imported
+// same-origin — script-src 'self' covers them and their bytes are
+// pinned in the repo.
 //
-// The ~7.9 MB .wasm binary cannot ride in the text-only repo, so it is
-// still fetched from the pinned CDN mirrors — but only executed after
-// its SHA-384 digest matches the pinned value below, so a CDN
-// compromise cannot silently swap the converter. connect-src in
-// vercel.json allows exactly those two hosts for this fetch.
+// The ~7.9 MB .wasm binary cannot ride in the text-only repo as a
+// binary, so it is embedded as text instead: gzip-compressed
+// (~2.0 MB) and base64-encoded in public/engine/libredwg-wasm-gzip.js
+// (~2.7 MB), imported same-origin only when the DWG reader opens
+// (lazy — the app shell stays light), gunzipped on-device, and only
+// executed after its SHA-384 digest matches the pinned value below.
+// The pinned CDN mirrors remain ONLY as a last-resort fallback if the
+// embedded copy somehow fails (e.g. a browser without
+// DecompressionStream); the normal path makes no network request.
 
 export type DwgLog = (message: string) => void;
 
+// Embedded wasm data module (gzip + base64), same-origin, precached.
+export const LIBREDWG_WASM_DATA_URL = "/engine/libredwg-wasm-gzip.js";
+
+// Last-resort fallback only — never the normal path.
 export const LIBREDWG_WASM_URLS = [
   "https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.10.0/wasm/libredwg-web.wasm",
   "https://unpkg.com/@mlightcad/libredwg-web@0.10.0/wasm/libredwg-web.wasm",
 ] as const;
 
 // SHA-384 of the pinned 0.10.0 wasm (verified identical on both
-// mirrors, 2026-12-25 and re-verified 2026-12-26).
+// mirrors, 2026-12-25 and re-verified 2026-12-26; the embedded copy
+// is checked against the same digest before execution).
 export const LIBREDWG_WASM_SHA384 =
   "sJRENxbcwelFRVD5oVlhaWX+IvUm8f2o+67EcFjhH6ur3OPyHsFBsbpt4IUKdNJs";
 
@@ -68,16 +83,66 @@ async function sha384Base64(bytes: ArrayBuffer): Promise<string> {
   return btoa(binary);
 }
 
+async function verifyWasm(bytes: ArrayBuffer, source: string): Promise<ArrayBuffer> {
+  if ((await sha384Base64(bytes)) !== LIBREDWG_WASM_SHA384) {
+    throw new Error(`integrity check failed for ${source}`);
+  }
+  return bytes;
+}
+
+/**
+ * The embedded wasm: import the same-origin data module (precached,
+ * so this works with no coverage), base64-decode, gunzip, verify.
+ * No network request is made on this path once the app is installed.
+ */
+async function embeddedWasm(): Promise<ArrayBuffer> {
+  // Variable specifier: Vite must not try to bundle the self-hosted
+  // data file from public/; the browser loads it at runtime.
+  const dataUrl: string = LIBREDWG_WASM_DATA_URL;
+  const mod = (await import(/* @vite-ignore */ dataUrl)) as {
+    default: string;
+  };
+  const base64 = mod.default;
+  if (typeof base64 !== "string" || base64.length === 0) {
+    throw new Error("embedded wasm data is empty");
+  }
+  // Decode in chunks: one atob() over 2.7 MB is fine, but building the
+  // byte array chunk-wise avoids a second giant intermediate string.
+  const CHUNK = 65_536; // multiple of 4, so chunk boundaries stay valid
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (let i = 0; i < base64.length; i += CHUNK) {
+    const binary = atob(base64.slice(i, i + CHUNK));
+    const part = new Uint8Array(binary.length);
+    for (let j = 0; j < binary.length; j++) {
+      part[j] = binary.charCodeAt(j);
+    }
+    parts.push(part);
+    total += part.length;
+  }
+  const gzipped = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    gzipped.set(part, offset);
+    offset += part.length;
+  }
+  const Decomp = (globalThis as { DecompressionStream?: typeof DecompressionStream })
+    .DecompressionStream;
+  if (!Decomp) {
+    throw new Error("DecompressionStream unavailable in this browser");
+  }
+  const stream = new Blob([gzipped as BlobPart]).stream()
+    .pipeThrough(new Decomp("gzip"));
+  const bytes = await new Response(stream).arrayBuffer();
+  return verifyWasm(bytes, "embedded wasm");
+}
+
 async function fetchVerifiedWasm(
   url: string, signal: AbortSignal,
 ): Promise<ArrayBuffer> {
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
-  const bytes = await response.arrayBuffer();
-  if ((await sha384Base64(bytes)) !== LIBREDWG_WASM_SHA384) {
-    throw new Error(`integrity check failed for ${url}`);
-  }
-  return bytes;
+  return verifyWasm(await response.arrayBuffer(), url);
 }
 
 function hostLabel(url: string): string {
@@ -86,41 +151,57 @@ function hostLabel(url: string): string {
 
 /**
  * Load + instantiate the LibreDWG converter. `where` is "main" or
- * "worker" for the diagnostic log. Tries each wasm mirror in turn;
- * the same-origin module import is cached by the browser/worker
- * module map, so a mirror retry does not re-execute the engine JS.
+ * "worker" for the diagnostic log. The wasm comes from the embedded
+ * same-origin copy (offline); the pinned CDN mirrors are tried only
+ * if the embedded copy fails. The same-origin module import is cached
+ * by the browser/worker module map, so a retry does not re-execute
+ * the engine JS.
  */
 export async function loadLibreDwg(
   where: "main" | "worker",
   log: DwgLog,
 ): Promise<LibreDwgLike> {
+  // Variable specifier: Vite must not try to bundle the self-hosted
+  // engine file from public/; the browser loads it at runtime.
+  const engineUrl: string = LIBREDWG_ENGINE_URL;
+  const modulePromise = import(
+    /* @vite-ignore */ engineUrl,
+  ) as Promise<LibreDwgModule>;
+  // Avoid an unhandled rejection if the wasm path fails first; the
+  // real await below still surfaces the module error.
+  modulePromise.catch(() => undefined);
+
+  const sources: { label: string; load: (signal: AbortSignal) => Promise<ArrayBuffer> }[] = [
+    { label: "embedded (offline)", load: () => embeddedWasm() },
+    ...LIBREDWG_WASM_URLS.map((url) => ({
+      label: hostLabel(url),
+      load: (signal: AbortSignal) => fetchVerifiedWasm(url, signal),
+    })),
+  ];
+
   let lastError: unknown = null;
-  for (const wasmUrl of LIBREDWG_WASM_URLS) {
-    const host = hostLabel(wasmUrl);
-    log(`engine(${where}): loading same-origin module + wasm from ${host}…`);
+  for (const source of sources) {
+    log(`engine(${where}): loading same-origin module + wasm from ${source.label}…`);
     const controller = new AbortController();
     const abortTimer = setTimeout(
       () => controller.abort(), ENGINE_LOAD_TIMEOUT_MS,
     );
     try {
-      // Variable specifier: Vite must not try to bundle the self-hosted
-      // engine file from public/; the browser loads it at runtime.
-      const engineUrl: string = LIBREDWG_ENGINE_URL;
       const [mod, wasmBinary] = await withTimeout(Promise.all([
-        import(/* @vite-ignore */ engineUrl) as Promise<LibreDwgModule>,
-        fetchVerifiedWasm(wasmUrl, controller.signal),
-      ]), ENGINE_LOAD_TIMEOUT_MS, `${host} engine download`);
-      log(`engine(${where}): wasm downloaded + verified (${Math.round(wasmBinary.byteLength / 104857.6) / 10} MB), instantiating…`);
+        modulePromise,
+        source.load(controller.signal),
+      ]), ENGINE_LOAD_TIMEOUT_MS, `${source.label} engine load`);
+      log(`engine(${where}): wasm ready + verified (${Math.round(wasmBinary.byteLength / 104857.6) / 10} MB) via ${source.label}, instantiating…`);
       const instance = await withTimeout(
         mod.createModule({ wasmBinary }),
         ENGINE_LOAD_TIMEOUT_MS, "wasm instantiate",
       );
-      log(`engine(${where}): ready via ${host}`);
+      log(`engine(${where}): ready via ${source.label}`);
       return mod.LibreDwg.createByWasmInstance(instance);
     } catch (e) {
       controller.abort();
       lastError = e;
-      log(`engine(${where}): ${host} failed — ${errText(e)}`);
+      log(`engine(${where}): ${source.label} failed — ${errText(e)}`);
     } finally {
       clearTimeout(abortTimer);
     }

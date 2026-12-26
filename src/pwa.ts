@@ -1,6 +1,6 @@
 // PWA plumbing: service-worker registration, update detection,
-// install prompt capture, and offline readiness of the CDN engines
-// (LibreDWG / pdf.js / Tesseract). Surveyors often have no phone
+// install prompt capture, and offline readiness of the engines
+// (LibreDWG is embedded same-origin; pdf.js / Tesseract are CDN). Surveyors often have no phone
 // coverage on site, so after one online load everything — app shell,
 // lazy screens and engines — must keep working offline.
 
@@ -16,11 +16,12 @@ export const ENGINES: EngineDef[] = [
   {
     id: "dwg",
     urls: [
-      // Engine JS is self-hosted same-origin (precached); only the
-      // wasm binary comes from the pinned CDN (SHA-384-verified).
+      // Whole engine is embedded same-origin and precached (JS +
+      // gzip/base64 wasm data), so DWG opens with no internet at all
+      // after the first app load. No CDN file is needed for DWG.
       "/engine/dist/libredwg-web.js",
       "/engine/wasm/libredwg-web.js",
-      "https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.10.0/wasm/libredwg-web.wasm",
+      "/engine/libredwg-wasm-gzip.js",
     ],
   },
   {

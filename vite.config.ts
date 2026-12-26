@@ -5,9 +5,11 @@ import { defineConfig, type Plugin } from "vite";
 // TOPOX PWA service worker, generated at build time so the precache
 // list always matches the hashed bundle. Surveyors work where there
 // is no phone coverage: after the first online load the whole app
-// shell + every lazy chunk must open offline, and the CDN engines
-// (LibreDWG, pdf.js, Tesseract, fonts) are runtime-cached on first
-// use so DWG/PDF/OCR also work offline afterwards.
+// shell + every lazy chunk must open offline. The LibreDWG engine
+// (JS + embedded wasm data) is precached with the shell, so DWG
+// conversion never needs the internet after the first load; the CDN
+// engines (pdf.js, Tesseract, fonts) are runtime-cached on first use
+// so PDF/OCR also work offline afterwards.
 // PWA icons (TOPOX green/yellow X mark), embedded so the repo
 // stays text-only; emitted as PNG assets at build time.
 const ICONS: Record<string, string> = {
@@ -35,6 +37,7 @@ function topoxPwa(): Plugin {
         "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png",
         "/apple-touch-icon.png",
         "/engine/dist/libredwg-web.js", "/engine/wasm/libredwg-web.js",
+        "/engine/libredwg-wasm-gzip.js",
         ...assets,
       ];
       // FNV-1a over the precache list: any asset change = new cache.

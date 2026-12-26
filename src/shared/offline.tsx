@@ -9,8 +9,8 @@
 // - Calculators compute locally; DXF reading/measuring is local.
 // - Saving a calculation report while offline queues it on-device and
 //   sends it automatically when the connection returns.
-// - DWG→DXF first conversion downloads the LibreDWG engine once and
-//   therefore needs a connection the first time (stated in the banner).
+// - DWG→DXF conversion uses the LibreDWG engine embedded in the app
+//   (precached), so opening a DWG never needs a connection.
 
 import { useEffect, useState } from "react";
 import { CloudOff, Wifi } from "lucide-react";
@@ -189,7 +189,7 @@ export function OfflineBanner({ cachedAt }: { cachedAt?: string | null }) {
         )}
       </p>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-        {t("أنت غير متصل. الحاسبات والمشاريع المحفوظة وقراءة DXF تعمل على جهازك، والتقارير المحفوظة الآن تُرسل عند عودة الاتصال. أول تحويل DWG إلى DXF يحتاج اتصالاً لتحميل محرك التحويل مرة واحدة.")}
+        {t("أنت غير متصل. الحاسبات والمشاريع المحفوظة وقراءة DXF وDWG تعمل على جهازك دون إنترنت، والتقارير المحفوظة الآن تُرسل عند عودة الاتصال.")}
       </p>
       {cachedAt && (
         <p className="mt-1 text-sm text-[var(--dim)]">

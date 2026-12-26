@@ -1,7 +1,7 @@
 // Golden tests for the DXF parser/writer and the offline-testable parts of
-// DWG handling. The DWG→DXF conversion itself loads LibreDWG wasm from CDN
-// at runtime, so it cannot run in this offline suite; version detection and
-// the honest error paths are locked here instead.
+// DWG handling. The LibreDWG wasm is embedded in the app (see
+// tests/dwg-engine-load.test.ts for the real conversion); version
+// detection and the honest error paths are locked here.
 import { describe, expect, test } from "bun:test";
 import {
   DxfError, SAMPLE_DXF, countEntitiesInRect, entityBbox, entityKindCounts,

@@ -572,8 +572,8 @@ const FR_BASE: Record<string, string> = {
   "يدعم DXF نصياً (ASCII) وDWG من R13 إلى 2018: بلوكات، منحنيات، تظليل، أبعاد، نصوص ونقاط. التحويل على جهازك فقط.":
     "Prend en charge le DXF texte (ASCII) et le DWG de R13 à 2018 : blocs, courbes, hachures, cotes, textes et points. Conversion sur votre appareil uniquement.",
   "جارٍ تحويل DWG إلى DXF…": "Conversion du DWG en DXF…",
-  "التحويل يتم على جهازك فقط، ولا يُرفع الملف إلى أي مكان. أول مرة قد تستغرق تحميل المحرّك لحظات.":
-    "La conversion se fait uniquement sur votre appareil, le fichier n'est envoyé nulle part. La première fois, le chargement du moteur peut prendre quelques instants.",
+  "التحويل يتم على جهازك فقط ودون إنترنت، ولا يُرفع الملف إلى أي مكان.":
+    "La conversion se fait uniquement sur votre appareil, sans internet ; le fichier n'est envoyé nulle part.",
   "حُوّل من DWG": "Converti depuis DWG",
   "حُوّل الملف على جهازك وفُتح مباشرة في القارئ. نزّل نسخة DXF أو احفظ سجلها في المكتبة.":
     "Le fichier a été converti sur votre appareil et ouvert directement dans le lecteur. Téléchargez le DXF ou enregistrez sa fiche dans la bibliothèque.",
@@ -581,10 +581,10 @@ const FR_BASE: Record<string, string> = {
   "تعذّر الحفظ في المكتبة، حاول مرة أخرى.": "Échec de l'enregistrement dans la bibliothèque, réessayez.",
   "إصدار DWG هذا قديم جداً ولا يدعمه المحوّل (يدعم R13 فأحدث). افتحه في AutoCAD أو Covadis واحفظه بصيغة DXF أو DWG أحدث، ثم حاول مرة أخرى.":
     "Cette version de DWG est trop ancienne pour le convertisseur (R13 et plus récent). Ouvrez-la dans AutoCAD ou Covadis et enregistrez-la en DXF ou en DWG plus récent, puis réessayez.",
-  "تعذّر تحميل محرّك التحويل (LibreDWG). تحقق من اتصالك بالإنترنت في أول مرة، ثم حاول مرة أخرى. أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis.":
-    "Impossible de charger le moteur de conversion (LibreDWG). Vérifiez votre connexion la première fois, puis réessayez. Ou enregistrez le fichier en DXF depuis AutoCAD ou Covadis.",
-  "طال تحميل محرّك التحويل أكثر من اللازم. تحقق من الاتصال وحاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis.":
-    "Le chargement du moteur de conversion a pris trop de temps. Vérifiez la connexion et réessayez, ou enregistrez le fichier en DXF depuis AutoCAD ou Covadis.",
+  "تعذّر تحميل محرّك التحويل (LibreDWG) من داخل التطبيق. أعد فتح التطبيق وحاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis.":
+    "Impossible de charger le moteur de conversion (LibreDWG) intégré à l'application. Rouvrez l'application et réessayez, ou enregistrez le fichier en DXF depuis AutoCAD ou Covadis.",
+  "طال تحميل محرّك التحويل أكثر من اللازم. حاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis.":
+    "Le chargement du moteur de conversion a pris trop de temps. Réessayez, ou enregistrez le fichier en DXF depuis AutoCAD ou Covadis.",
   "تم التحويل لكن النتيجة ليست DXF صالحاً، فلم تُفتح. جرّب حفظ الملف بصيغة DXF من AutoCAD أو Covadis.":
     "La conversion a eu lieu mais le résultat n'est pas un DXF valide, il n'a donc pas été ouvert. Essayez d'enregistrer le fichier en DXF depuis AutoCAD ou Covadis.",
   "هذا الملف ليس DWG حقيقياً رغم امتداده. تحقق من الملف، أو احفظه بصيغة DXF من AutoCAD أو Covadis.":
@@ -1816,14 +1816,14 @@ const EN_BASE: Record<string, string> = {
   "ملف DWG يُحوَّل إلى DXF مباشرة ويُفتح هنا": "A DWG file is converted to DXF directly and opened here",
   "يدعم DXF نصياً (ASCII) وDWG من R13 إلى 2018: بلوكات، منحنيات، تظليل، أبعاد، نصوص ونقاط. التحويل على جهازك فقط.": "Supports text (ASCII) DXF and DWG from R13 to 2018: blocks, curves, hatching, dimensions, texts and points. Conversion happens on your device only.",
   "جارٍ تحويل DWG إلى DXF…": "Converting DWG to DXF…",
-  "التحويل يتم على جهازك فقط، ولا يُرفع الملف إلى أي مكان. أول مرة قد تستغرق تحميل المحرّك لحظات.": "Conversion happens on your device only; the file is not uploaded anywhere. The first time, loading the engine may take a few moments.",
+  "التحويل يتم على جهازك فقط ودون إنترنت، ولا يُرفع الملف إلى أي مكان.": "Conversion happens on your device only, with no internet; the file is not uploaded anywhere.",
   "حُوّل من DWG": "Converted from DWG",
   "حُوّل الملف على جهازك وفُتح مباشرة في القارئ. نزّل نسخة DXF أو احفظ سجلها في المكتبة.": "The file was converted on your device and opened directly in the reader. Download the DXF copy or save its record to the library.",
   "حُفظ في المكتبة": "Saved to library",
   "تعذّر الحفظ في المكتبة، حاول مرة أخرى.": "Could not save to the library, try again.",
   "إصدار DWG هذا قديم جداً ولا يدعمه المحوّل (يدعم R13 فأحدث). افتحه في AutoCAD أو Covadis واحفظه بصيغة DXF أو DWG أحدث، ثم حاول مرة أخرى.": "This DWG version is too old for the converter (it supports R13 and newer). Open it in AutoCAD or Covadis and save it as DXF or a newer DWG, then try again.",
-  "تعذّر تحميل محرّك التحويل (LibreDWG). تحقق من اتصالك بالإنترنت في أول مرة، ثم حاول مرة أخرى. أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis.": "Could not load the conversion engine (LibreDWG). Check your internet connection the first time, then try again. Or save the file as DXF from AutoCAD or Covadis.",
-  "طال تحميل محرّك التحويل أكثر من اللازم. تحقق من الاتصال وحاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis.": "Loading the conversion engine took too long. Check the connection and try again, or save the file as DXF from AutoCAD or Covadis.",
+  "تعذّر تحميل محرّك التحويل (LibreDWG) من داخل التطبيق. أعد فتح التطبيق وحاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis.": "Could not load the conversion engine (LibreDWG) built into the app. Reopen the app and try again, or save the file as DXF from AutoCAD or Covadis.",
+  "طال تحميل محرّك التحويل أكثر من اللازم. حاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis.": "Loading the conversion engine took too long. Try again, or save the file as DXF from AutoCAD or Covadis.",
   "تم التحويل لكن النتيجة ليست DXF صالحاً، فلم تُفتح. جرّب حفظ الملف بصيغة DXF من AutoCAD أو Covadis.": "Conversion finished but the result is not a valid DXF, so it was not opened. Try saving the file as DXF from AutoCAD or Covadis.",
   "هذا الملف ليس DWG حقيقياً رغم امتداده. تحقق من الملف، أو احفظه بصيغة DXF من AutoCAD أو Covadis.": "This file is not a real DWG despite its extension. Check the file, or save it as DXF from AutoCAD or Covadis.",
   "تعذّر تحويل هذا الـDWG: قد يكون تالفاً أو من إصدار أحدث مما يدعمه المحوّل. احفظه من AutoCAD أو Covadis بصيغة DXF وحاول مرة أخرى.": "This DWG could not be converted: it may be corrupt or from a newer version than the converter supports. Save it as DXF from AutoCAD or Covadis and try again.",
@@ -2511,8 +2511,8 @@ export const FR: Record<string, string> = {
   "متصل": "En ligne",
   "غير متصل — وضع الميدان": "Hors ligne — mode terrain",
   "وضع الميدان دون اتصال": "Mode terrain hors ligne",
-  "أنت غير متصل. الحاسبات والمشاريع المحفوظة وقراءة DXF تعمل على جهازك، والتقارير المحفوظة الآن تُرسل عند عودة الاتصال. أول تحويل DWG إلى DXF يحتاج اتصالاً لتحميل محرك التحويل مرة واحدة.":
-    "Vous êtes hors ligne. Les calculs, vos projets en cache et la lecture DXF fonctionnent sur l'appareil ; les rapports enregistrés maintenant seront envoyés au retour de la connexion. La première conversion DWG vers DXF nécessite une connexion pour télécharger le moteur une fois.",
+  "أنت غير متصل. الحاسبات والمشاريع المحفوظة وقراءة DXF وDWG تعمل على جهازك دون إنترنت، والتقارير المحفوظة الآن تُرسل عند عودة الاتصال.":
+    "Vous êtes hors ligne. Les calculs, vos projets en cache et la lecture DXF et DWG fonctionnent sur l'appareil sans internet ; les rapports enregistrés maintenant seront envoyés au retour de la connexion.",
   "بيانات محفوظة على الجهاز — آخر نسخة": "Données en cache sur l'appareil — dernière copie",
   "حُفظ على الجهاز وسيُرسل عند عودة الاتصال.": "Enregistré sur l'appareil ; il sera envoyé dès le retour de la connexion.",
   "تقرير معلّق بانتظار الاتصال": "rapport en attente de connexion",
@@ -2808,8 +2808,8 @@ export const EN: Record<string, string> = {
   "متصل": "Online",
   "غير متصل — وضع الميدان": "Offline — field mode",
   "وضع الميدان دون اتصال": "Offline field mode",
-  "أنت غير متصل. الحاسبات والمشاريع المحفوظة وقراءة DXF تعمل على جهازك، والتقارير المحفوظة الآن تُرسل عند عودة الاتصال. أول تحويل DWG إلى DXF يحتاج اتصالاً لتحميل محرك التحويل مرة واحدة.":
-    "You are offline. Calculators, your cached projects and DXF reading work on this device; reports saved now will be sent when the connection returns. The first DWG-to-DXF conversion needs a connection to download the conversion engine once.",
+  "أنت غير متصل. الحاسبات والمشاريع المحفوظة وقراءة DXF وDWG تعمل على جهازك دون إنترنت، والتقارير المحفوظة الآن تُرسل عند عودة الاتصال.":
+    "You are offline. Calculators, your cached projects and DXF and DWG reading work on this device with no internet; reports saved now will be sent when the connection returns.",
   "بيانات محفوظة على الجهاز — آخر نسخة": "Cached on this device — last copy",
   "حُفظ على الجهاز وسيُرسل عند عودة الاتصال.": "Saved on this device; it will be sent when the connection returns.",
   "تقرير معلّق بانتظار الاتصال": "report waiting for connection",

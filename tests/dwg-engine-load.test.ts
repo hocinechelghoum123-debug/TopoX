@@ -5,11 +5,14 @@
 // showed «تعذّر تحميل محرّك التحويل (LibreDWG)» for BENCHMARKS
 // MRU.dwg on both the worker and main-thread paths. The engine JS is
 // now self-hosted same-origin, the worker is a real same-origin
-// module worker, and only the wasm binary is fetched from the pinned
-// CDN mirrors after SHA-384 verification.
+// module worker. The wasm binary is now embedded in the app
+// (gzip+base64 text, precached) so opening a DWG never needs the
+// internet (Hocine, 2026-12-26); the pinned CDN mirrors remain only
+// as a last-resort fallback, SHA-384-verified either way.
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 
 const root = new URL("../", import.meta.url);
 const read = (rel: string) => readFileSync(new URL(rel, root), "utf8");
@@ -48,8 +51,15 @@ describe("DWG engine loading under production CSP (iOS regression)", () => {
     );
   });
 
-  test("wasm is fetched from pinned mirrors and SHA-384-verified", () => {
+  test("embedded wasm is primary, CDN only fallback, SHA-384-verified", () => {
     const src = read("src/dwgEngine.ts");
+    expect(src).toContain(
+      'LIBREDWG_WASM_DATA_URL = "/engine/libredwg-wasm-gzip.js"',
+    );
+    // Embedded source is listed before the CDN mirrors.
+    expect(src.indexOf("embedded (offline)")).toBeLessThan(
+      src.indexOf("LIBREDWG_WASM_URLS.map"),
+    );
     expect(src).toContain(
       "https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.10.0/wasm/libredwg-web.wasm",
     );
@@ -60,6 +70,44 @@ describe("DWG engine loading under production CSP (iOS regression)", () => {
       '"sJRENxbcwelFRVD5oVlhaWX+IvUm8f2o+67EcFjhH6ur3OPyHsFBsbpt4IUKdNJs"',
     );
     expect(src).toContain("integrity check failed");
+    expect(src).toContain('new Decomp("gzip")');
+  });
+
+  test("embedded wasm data decodes to the pinned wasm digest", async () => {
+    const mod = (await import(
+      "../public/engine/libredwg-wasm-gzip.js"
+    )) as { default: string };
+    const wasm = gunzipSync(Buffer.from(mod.default, "base64"));
+    expect(wasm.length).toBe(7_880_690);
+    expect(wasm.subarray(0, 4)).toEqual(Buffer.from([0, 0x61, 0x73, 0x6d]));
+    expect(createHash("sha384").update(wasm).digest("base64")).toBe(
+      "sJRENxbcwelFRVD5oVlhaWX+IvUm8f2o+67EcFjhH6ur3OPyHsFBsbpt4IUKdNJs",
+    );
+  });
+
+  test("embedded wasm actually converts the sample DWG offline", async () => {
+    const [{ default: base64 }, engine, { testDwgBuffer }] = await Promise.all([
+      import("../public/engine/libredwg-wasm-gzip.js") as Promise<{ default: string }>,
+      import("../public/engine/dist/libredwg-web.js") as Promise<{
+        LibreDwg: { createByWasmInstance: (i: unknown) => {
+          dwg_write_dxf: (b: ArrayBuffer) => Uint8Array | null;
+        } };
+        createModule: (o: { wasmBinary: ArrayBuffer }) => Promise<unknown>;
+      }>,
+      import("../src/dwgSample"),
+    ]);
+    const wasm = gunzipSync(Buffer.from(base64, "base64"));
+    const instance = await engine.createModule({
+      wasmBinary: wasm.buffer.slice(
+        wasm.byteOffset, wasm.byteOffset + wasm.byteLength,
+      ) as ArrayBuffer,
+    });
+    const out = engine.LibreDwg.createByWasmInstance(instance)
+      .dwg_write_dxf(testDwgBuffer());
+    expect(out).not.toBeNull();
+    expect(out?.length).toBe(85_746);
+    const head = new TextDecoder().decode(out?.subarray(0, 64));
+    expect(head).toContain("SECTION");
   });
 
   test("CSP allows same-origin worker/engine, CDN wasm fetch, pdf/ocr workers", () => {
@@ -88,12 +136,16 @@ describe("DWG engine loading under production CSP (iOS regression)", () => {
     expect(csp).toContain("object-src 'none'");
   });
 
-  test("engine JS is precached and in the offline-prepare list", () => {
+  test("whole engine incl. embedded wasm is precached + prepare list", () => {
     const vite = read("vite.config.ts");
     expect(vite).toContain('"/engine/dist/libredwg-web.js"');
     expect(vite).toContain('"/engine/wasm/libredwg-web.js"');
+    expect(vite).toContain('"/engine/libredwg-wasm-gzip.js"');
     const pwa = read("src/pwa.ts");
     expect(pwa).toContain('"/engine/dist/libredwg-web.js"');
     expect(pwa).toContain('"/engine/wasm/libredwg-web.js"');
+    expect(pwa).toContain('"/engine/libredwg-wasm-gzip.js"');
+    // DWG readiness must not depend on any CDN file any more.
+    expect(pwa).not.toContain("libredwg-web.wasm");
   });
 });

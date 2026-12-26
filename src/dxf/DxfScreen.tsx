@@ -744,9 +744,9 @@ export function DxfScreen({
         case "unsupported-version":
           return withGuidance(t("إصدار DWG هذا قديم جداً ولا يدعمه المحوّل (يدعم R13 فأحدث). افتحه في AutoCAD أو Covadis واحفظه بصيغة DXF أو DWG أحدث، ثم حاول مرة أخرى."));
         case "load-failed":
-          return withGuidance(t("تعذّر تحميل محرّك التحويل (LibreDWG). تحقق من اتصالك بالإنترنت في أول مرة، ثم حاول مرة أخرى. أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis."));
+          return withGuidance(t("تعذّر تحميل محرّك التحويل (LibreDWG) من داخل التطبيق. أعد فتح التطبيق وحاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis."));
         case "timeout":
-          return withGuidance(t("طال تحميل محرّك التحويل أكثر من اللازم. تحقق من الاتصال وحاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis."));
+          return withGuidance(t("طال تحميل محرّك التحويل أكثر من اللازم. حاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis."));
         case "convert-timeout":
           return withGuidance(t("طال تحويل هذا الملف أكثر من اللازم فأُوقف. جرّب تصغيره في AutoCAD أو Covadis (PURGE ثم AUDIT) أو حفظه بصيغة DXF، ثم حاول مرة أخرى."));
         case "invalid-output":
@@ -1968,7 +1968,7 @@ ${all.join(", ")}`,
                 {tk("الوقت المنقضي: {s} ث", { s: elapsedSec })}
               </p>
               <p className="mt-1 text-xs text-[var(--dim)]">
-                {t("التحويل يتم على جهازك فقط، ولا يُرفع الملف إلى أي مكان. أول مرة قد تستغرق تحميل المحرّك لحظات.")}
+                {t("التحويل يتم على جهازك فقط ودون إنترنت، ولا يُرفع الملف إلى أي مكان.")}
               </p>
               {Number.parseFloat(converting.sizeMb) > 50 && (
                 <p className="mt-1 flex items-start justify-center gap-1 text-xs font-semibold text-[var(--accent-ink)]">

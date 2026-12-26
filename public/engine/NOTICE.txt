@@ -1,15 +1,23 @@
-LibreDWG WebAssembly engine JavaScript (self-hosted, unmodified)
+LibreDWG WebAssembly engine (self-hosted, unmodified)
 ================================================================
 
 Source package : @mlightcad/libredwg-web@0.10.0 (LibreDWG, GPL-3.0)
-Files          : dist/libredwg-web.js, wasm/libredwg-web.js
+Files          : dist/libredwg-web.js, wasm/libredwg-web.js,
+                 libredwg-wasm-gzip.js (embedded wasm, see below)
 SHA-384 (dist) : gxXaeMArh2awp3ZaKe6mVmOs1sM0D1JJNgX0M6YBdLA7Ovh7kks7D6WMAWxjxLc9
 SHA-384 (glue) : 7RhzzQfrUqap2XtgVDJAEFy0GUojuuotZ8uqDGHi9e6gxev9VNoS8bKPfqaNe7dY
+SHA-384 (wasm) : sJRENxbcwelFRVD5oVlhaWX+IvUm8f2o+67EcFjhH6ur3OPyHsFBsbpt4IUKdNJs
 
-These two JavaScript files are served same-origin so iOS Safari can
+The two JavaScript files are served same-origin so iOS Safari can
 load them under the production Content-Security-Policy (blob: module
 imports and blob: workers are refused by WebKit under a restrictive
-CSP). The .wasm binary is fetched from the pinned CDN mirrors and is
-only executed after its SHA-384 digest matches the value pinned in
-src/dwgEngine.ts. LibreDWG is licensed under GPL-3.0; see
-LICENSE-NOTES.md in the repository root.
+CSP).
+
+The .wasm binary (7,880,690 bytes) is embedded in
+libredwg-wasm-gzip.js as gzip-compressed, base64-encoded text, so
+DWG conversion never needs the internet: the file is precached by
+the service worker with the app shell, gunzipped on-device, and only
+executed after its SHA-384 digest matches the value above (pinned in
+src/dwgEngine.ts). The pinned CDN mirrors remain only as a
+last-resort fallback if the embedded copy fails. LibreDWG is
+licensed under GPL-3.0; see LICENSE-NOTES.md in the repository root.

@@ -1,12 +1,12 @@
 // DWG → DXF conversion, fully in-browser via LibreDWG compiled to
-// WebAssembly (@mlightcad/libredwg-web, GPL-3.0). The engine JavaScript
-// is self-hosted same-origin under public/engine/ and the conversion
-// worker is a real same-origin module worker (dwg-worker.ts): WebKit
-// refuses blob: workers / blob: module scripts under the production
-// CSP, which broke engine loading on iPhone on 2026-12-26. Only the
-// ~8 MB wasm binary is fetched (SHA-384-verified, see dwgEngine.ts)
-// when the DWG screen opens — the app itself stays light and the first
-// conversion needs a connection. The DWG file never leaves
+// WebAssembly (@mlightcad/libredwg-web, GPL-3.0). The whole engine is
+// embedded same-origin under public/engine/ (JS + gzip/base64 wasm
+// data, precached — see dwgEngine.ts) and the conversion worker is a
+// real same-origin module worker (dwg-worker.ts): WebKit refuses
+// blob: workers / blob: module scripts under the production CSP,
+// which broke engine loading on iPhone on 2026-12-26. Opening a DWG
+// never needs the internet after the first app load/install. The DWG
+// file never leaves
 // the device: conversion runs locally and the resulting DXF bytes are
 // handed straight to the existing DXF reader.
 //

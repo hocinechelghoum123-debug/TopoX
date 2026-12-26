@@ -99,9 +99,9 @@ export function PwaBanner() {
           </p>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             {t3(L(
-              "بعد هذا الفتح الأول تُحفظ الشاشات والأدوات على هاتفك. ثبّت التطبيق وجهّز محركات DWG وPDF وOCR الآن وأنت متصل، لتعمل في الميدان دون إنترنت.",
-              "Après cette première ouverture, écrans et outils restent sur votre téléphone. Installez l'app et préparez les moteurs DWG, PDF et OCR maintenant, en ligne, pour le terrain hors ligne.",
-              "After this first load, screens and tools stay on your phone. Install the app and prepare the DWG, PDF and OCR engines now while online, so they work in the field offline.",
+              "بعد هذا الفتح الأول تُحفظ الشاشات والأدوات على هاتفك، ومحرك DWG مدمج في التطبيق فيعمل دون إنترنت. ثبّت التطبيق وجهّز محركي PDF وOCR الآن وأنت متصل، ليعملا في الميدان دون إنترنت.",
+              "Après cette première ouverture, écrans et outils restent sur votre téléphone, et le moteur DWG est intégré à l'app : il fonctionne sans internet. Installez l'app et préparez les moteurs PDF et OCR maintenant, en ligne, pour le terrain hors ligne.",
+              "After this first load, screens and tools stay on your phone, and the DWG engine is built into the app so it works with no internet. Install the app and prepare the PDF and OCR engines now while online, so they work in the field offline.",
             ))}
           </p>
           {engineLine && <p className="mt-1 text-sm font-semibold">{engineLine}</p>}
