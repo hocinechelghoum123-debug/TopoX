@@ -78,6 +78,12 @@ import {
   detectMemoryProfile, type MemoryProfile,
 } from "./memoryProfile";
 import {
+  COORD_PRECISIONS, coordinateCsv, cursorAimPoint, drawingToScreen,
+  formatCoordinate, formatCoordinatePair, isCoordPrecision,
+  loadCoordPrecision, saveCoordPrecision, screenToDrawing,
+  type CoordPrecision, type ReadPoint,
+} from "./coordinateCursor";
+import {
   SURVEY_MIN_POINTS, chooseBubbleMode, clampBubblePos, computeSurvey,
   insertGeometry, insertSize, isInsertKind, markupToEntities, surveyOverlay,
   type InsertKind, type SurveyResult, type SurveyTool,
@@ -330,6 +336,25 @@ export function DxfScreen({
   const [pinnedMeasurements, setPinnedMeasurements] = useState<MeasurementPin[]>([]);
   const [pdfPins, setPdfPins] = useState<PdfPin[]>([]);
   const [picking, setPicking] = useState<MeasurePoint | null>(null);
+  // Coordinate Cursor: live drawing-coordinate readout. The live
+  // position lives in refs and paints straight to the DOM (crosshair
+  // transform + X/Y bar text) inside one rAF, so pointermove never
+  // re-renders this screen or redraws the canvas.
+  const [coordCursorActive, setCoordCursorActive] = useState(false);
+  const [coordPrecision, setCoordPrecision] = useState<CoordPrecision>(loadCoordPrecision);
+  const [readPoint, setReadPoint] = useState<ReadPoint | null>(null);
+  const [readPoints, setReadPoints] = useState<ReadPoint[]>([]);
+  const [readListOpen, setReadListOpen] = useState(false);
+  const [readCopied, setReadCopied] = useState(false);
+  const crosshairRef = useRef<HTMLDivElement>(null);
+  const coordXRef = useRef<HTMLSpanElement>(null);
+  const coordYRef = useRef<HTMLSpanElement>(null);
+  const coordSnapRef = useRef<HTMLSpanElement>(null);
+  const cursorReadingRef = useRef<ReadPoint & { snapped: boolean } | null>(null);
+  const cursorRafRef = useRef<number | null>(null);
+  const pendingCursorRef = useRef<{
+    clientX: number; clientY: number; pointerType: string; aimOffset: boolean;
+  } | null>(null);
   const [utmZone, setUtmZone] = useState(31);
   const [coordCopied, setCoordCopied] = useState(false);
   const [currentLibraryId, setCurrentLibraryId] = useState<number | null>(null);
@@ -641,7 +666,7 @@ export function DxfScreen({
   // Snap candidates are built only when a snapping tool is active:
   // up to 30k point objects retained from open, for a tool the user
   // may never pick, is exactly the retention that kills iOS tabs.
-  const snapActive = measureMode !== "none" || drawKind !== null
+  const snapActive = coordCursorActive || measureMode !== "none" || drawKind !== null
     || surveyTool !== null || insertKind !== null
     || panel === "measure" || panel === "draw" || panel === "dimension"
     || panel === "annotation" || panel === "survey" || panel === "insert";
@@ -771,6 +796,11 @@ export function DxfScreen({
     setPinnedMeasurements(annotations.measurements);
     setPdfPins(annotations.pdfPins);
     setPicking(null);
+    // Temporary read-points belong to the previous drawing.
+    setReadPoint(null);
+    setReadPoints([]);
+    setReadListOpen(false);
+    cursorReadingRef.current = null;
     setLayerQuery("");
     setPanel(null);
     setDrawKind(null);
@@ -1280,9 +1310,12 @@ export function DxfScreen({
 
   // ----- Measure tools -----
   const toPlan = (clientX: number, clientY: number, rect: DOMRect): MeasurePoint => {
-    const e = view.cx + ((clientX - rect.left) / rect.width - 0.5) * view.w;
-    const n = view.cy - ((clientY - rect.top) / rect.height - 0.5) * (view.w / (rect.width / rect.height));
-    const tolerance = view.w * 0.025;
+    // viewRef, not view state: during a gesture the ref already
+    // holds the latest pan/zoom while state waits for its rAF.
+    const raw = screenToDrawing(clientX, clientY, rect, viewRef.current);
+    const e = raw.x;
+    const n = raw.y;
+    const tolerance = viewRef.current.w * 0.025;
     let best: { e: number; n: number; kind: string } | null = null;
     let bestDist = tolerance;
     const consider = (cand: { e: number; n: number; kind: string }) => {
@@ -1330,6 +1363,126 @@ export function DxfScreen({
     return found
       ? { e: found.e, n: found.n, snapped: true, snapKind: found.kind }
       : { e, n, snapped: false };
+  };
+
+  // ----- Coordinate Cursor -----
+  // Paint the live reading straight to the DOM: crosshair transform
+  // (placed on the snapped point when snapped), X/Y bar text and
+  // the snap label. No React state, no canvas redraw.
+  const paintCoordinateCursor = (
+    reading: (ReadPoint & { snapped: boolean }) | null,
+    rect: DOMRect | null,
+  ) => {
+    const crosshair = crosshairRef.current;
+    if (crosshair) {
+      if (reading && rect) {
+        const at = drawingToScreen(
+          { x: reading.x, y: reading.y }, rect, viewRef.current,
+        );
+        crosshair.style.transform =
+          `translate(${at.clientX - rect.left}px, ${at.clientY - rect.top}px) translate(-50%, -50%)`;
+        crosshair.style.color = reading.snapped ? "#16a34a" : "#F5C400";
+        crosshair.style.opacity = "1";
+      } else if (!reading) {
+        crosshair.style.opacity = "0";
+      }
+      // reading + no rect = bar-only repaint (precision change):
+      // leave the crosshair exactly where it is.
+    }
+    if (reading) {
+      if (coordXRef.current) {
+        coordXRef.current.textContent = formatCoordinate(reading.x, coordPrecision);
+      }
+      if (coordYRef.current) {
+        coordYRef.current.textContent = formatCoordinate(reading.y, coordPrecision);
+      }
+      if (coordSnapRef.current) {
+        coordSnapRef.current.textContent = reading.snapKind ?? "";
+      }
+    }
+  };
+  const computeCoordinateCursor = (
+    clientX: number, clientY: number, pointerType: string,
+    aimOffset: boolean, rect: DOMRect,
+  ): ReadPoint & { snapped: boolean } => {
+    // Touch aiming: the crosshair (and the reading) sits above the
+    // finger so the finger never hides the point. Mouse/pen read
+    // exactly at the pointer. Snapping reuses toPlan, so the
+    // reading is in drawing coordinates, never pixels.
+    const aim = aimOffset
+      ? cursorAimPoint(clientX, clientY, pointerType, rect)
+      : { clientX, clientY };
+    const pt = toPlan(aim.clientX, aim.clientY, rect);
+    return { x: pt.e, y: pt.n, snapKind: pt.snapKind, snapped: pt.snapped };
+  };
+  const scheduleCoordinateCursor = (
+    clientX: number, clientY: number, pointerType: string, aimOffset: boolean,
+  ) => {
+    pendingCursorRef.current = { clientX, clientY, pointerType, aimOffset };
+    if (cursorRafRef.current !== null) return;
+    cursorRafRef.current = window.requestAnimationFrame(() => {
+      cursorRafRef.current = null;
+      const pending = pendingCursorRef.current;
+      pendingCursorRef.current = null;
+      const el = previewRef.current;
+      if (!pending || !el) return;
+      const rect = el.getBoundingClientRect();
+      const reading = computeCoordinateCursor(
+        pending.clientX, pending.clientY, pending.pointerType,
+        pending.aimOffset, rect,
+      );
+      cursorReadingRef.current = reading;
+      paintCoordinateCursor(reading, rect);
+    });
+  };
+  const hideCoordinateCursor = () => {
+    if (cursorRafRef.current !== null) {
+      window.cancelAnimationFrame(cursorRafRef.current);
+      cursorRafRef.current = null;
+    }
+    pendingCursorRef.current = null;
+    paintCoordinateCursor(null, null);
+  };
+  // Precision change repaints the bar from the last reading.
+  useEffect(() => {
+    saveCoordPrecision(coordPrecision);
+    const reading = cursorReadingRef.current;
+    if (reading) {
+      if (coordXRef.current) coordXRef.current.textContent = formatCoordinate(reading.x, coordPrecision);
+      if (coordYRef.current) coordYRef.current.textContent = formatCoordinate(reading.y, coordPrecision);
+    }
+  }, [coordPrecision]);
+  useEffect(() => {
+    if (!drawing) return;
+    const centre = { x: viewRef.current.cx, y: viewRef.current.cy, snapped: false };
+    cursorReadingRef.current = centre;
+    const precision = loadCoordPrecision();
+    if (coordXRef.current) coordXRef.current.textContent = formatCoordinate(centre.x, precision);
+    if (coordYRef.current) coordYRef.current.textContent = formatCoordinate(centre.y, precision);
+    if (coordSnapRef.current) coordSnapRef.current.textContent = "";
+  }, [drawing]);
+  const copyCoordinateText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    setReadCopied(true);
+    window.setTimeout(() => setReadCopied(false), 2000);
+  };
+  const exportReadPointsCsv = () => {
+    if (readPoints.length === 0) return;
+    const base = fileName.replace(/\.(dwg|dxf)$/i, "") || "topox";
+    downloadText(
+      `${base}-coordinates.csv`,
+      coordinateCsv(readPoints, coordPrecision),
+      "text/csv;charset=utf-8",
+    );
   };
 
   const addMeasurePoint = (p: MeasurePoint) => {
@@ -2375,6 +2528,7 @@ ${all.join(", ")}`,
     return null;
   };
   const escCad = () => {
+    setCoordCursorActive(false);
     setNavMode("select");
     setPanel(null);
     setDrawKind(null);
@@ -2391,7 +2545,7 @@ ${all.join(", ")}`,
     setPendingPin(null);
     setPicking(null);
   };
-  const cadActive = panel !== null || drawKind !== null || measureMode !== "none"
+  const cadActive = coordCursorActive || panel !== null || drawKind !== null || measureMode !== "none"
     || surveyTool !== null || insertKind !== null;
   // Nice round scale-bar length covering roughly a fifth of the view.
   const scaleBar = (() => {
@@ -3092,14 +3246,22 @@ ${all.join(", ")}`,
                       setEntityDrag(null);
                       tapEntityRef.current = null;
                       setPicking(null);
+                      hideCoordinateCursor();
                     } else if (pts.length === 1) {
+                      scheduleCoordinateCursor(
+                        e.clientX, e.clientY, e.pointerType, coordCursorActive,
+                      );
                       gestureRef.current = {
                         startView: viewRef.current,
                         startX: e.clientX, startY: e.clientY,
                         pinchDist: 0, startMidX: e.clientX, startMidY: e.clientY,
                         pinched: false,
                       };
-                      if (drawKind === "sketch" || drawKind === "smartpen") {
+                      if (coordCursorActive) {
+                        // Coordinate Cursor owns the single finger:
+                        // drag aims the offset crosshair, release
+                        // reads the point. Pinch still zooms/pans.
+                      } else if (drawKind === "sketch" || drawKind === "smartpen") {
                         const rect = e.currentTarget.getBoundingClientRect();
                         const pt = toPlan(e.clientX, e.clientY, rect);
                         sketchingRef.current = true;
@@ -3154,12 +3316,28 @@ ${all.join(", ")}`,
                     }
                   }}
                   onPointerMove={(e) => {
-                    if (!pointersRef.current.has(e.pointerId)) return;
+                    if (!pointersRef.current.has(e.pointerId)) {
+                      // Mouse hover (no button): live crosshair +
+                      // X/Y readout, coalesced to one rAF paint.
+                      if (e.pointerType === "mouse") {
+                        scheduleCoordinateCursor(
+                          e.clientX, e.clientY, e.pointerType, false,
+                        );
+                      }
+                      return;
+                    }
                     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
                     const gesture = gestureRef.current;
                     if (!gesture) return;
                     const pts = [...pointersRef.current.values()];
                     const rect = e.currentTarget.getBoundingClientRect();
+                    if (pts.length === 1 && !gesture.pinched) {
+                      scheduleCoordinateCursor(
+                        e.clientX, e.clientY, e.pointerType, coordCursorActive,
+                      );
+                      // Aiming the cursor must not pan the drawing.
+                      if (coordCursorActive) return;
+                    }
                     if (pts.length === 2 && gesture.pinchDist > 0) {
                       const dist = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
                       if (dist <= 0) return;
@@ -3287,6 +3465,17 @@ ${all.join(", ")}`,
                           : draftPts;
                         finishShape(drawKind, pts);
                       } else setDraftPts([]);
+                    } else if (coordCursorActive && wasSingle && gesture && !gesture.pinched) {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const reading = computeCoordinateCursor(
+                        e.clientX, e.clientY, e.pointerType, true, rect,
+                      );
+                      cursorReadingRef.current = reading;
+                      paintCoordinateCursor(reading, rect);
+                      setReadCopied(false);
+                      setReadPoint({
+                        x: reading.x, y: reading.y, snapKind: reading.snapKind,
+                      });
                     } else if (navMode === "zoom" && measureMode === "none" && !drawKind
                       && !surveyTool && !insertKind && wasSingle && gesture && !gesture.pinched
                       && Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY) < 12) {
@@ -3320,6 +3509,9 @@ ${all.join(", ")}`,
                       gestureRef.current = null;
                       cancelScheduledPicking(); setPicking(null);
                     }
+                  }}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType === "mouse") hideCoordinateCursor();
                   }}
                   onContextMenu={(e) => e.preventDefault()}
               >
@@ -3649,6 +3841,25 @@ ${all.join(", ")}`,
                       )}
                     </g>
                   )}
+                  {readPoints.map((p, i) => (
+                    <g key={i}>
+                      <circle cx={p.x} cy={-p.y} r={view.w / 80}
+                        fill="#F5C400" stroke="#0B5D3B" strokeWidth={view.w / 320} />
+                      <text x={p.x + view.w / 60} y={-p.y - view.w / 60}
+                        fontSize={view.w / 34} fontWeight={800} fill="#F5C400"
+                        stroke="#000000" strokeWidth={view.w / 600} paintOrder="stroke">
+                        {`P${i + 1}`}
+                      </text>
+                    </g>
+                  ))}
+                  {readPoint && (
+                    <g>
+                      <circle cx={readPoint.x} cy={-readPoint.y} r={view.w / 48}
+                        fill="none" stroke="#F5C400" strokeWidth={view.w / 240} />
+                      <circle cx={readPoint.x} cy={-readPoint.y} r={view.w / 160}
+                        fill="#F5C400" />
+                    </g>
+                  )}
                   {highlightText && (
                     <g>
                       <circle cx={highlightText.e} cy={-highlightText.n} r={view.w / 22}
@@ -3676,6 +3887,16 @@ ${all.join(", ")}`,
                       strokeDasharray={`${view.w / 90} ${view.w / 140}`} />
                   )}
                 </svg>
+                {/* Coordinate Cursor crosshair: positioned by direct
+                    DOM transform from paintCoordinateCursor (no
+                    re-render per move); green when snapped. */}
+                <div ref={crosshairRef} aria-hidden
+                  className="pointer-events-none absolute left-0 top-0 z-20 h-11 w-11 opacity-0"
+                  style={{ color: "#F5C400", willChange: "transform" }}>
+                  <span className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-current shadow-[0_0_0_0.5px_rgba(0,0,0,0.55)]" />
+                  <span className="absolute left-0 top-1/2 h-px w-full -translate-y-1/2 bg-current shadow-[0_0_0_0.5px_rgba(0,0,0,0.55)]" />
+                  <span className="absolute left-1/2 top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-current bg-black/25" />
+                </div>
                 <div className="pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 flex-col items-center rounded-full bg-[var(--navy)]/90 px-2 py-1 text-[var(--on-navy)]" style={{ top: "calc(env(safe-area-inset-top) + 60px)" }}>
                   <ArrowUp size={16} aria-hidden />
                   <span className="text-xs font-bold">N</span>
@@ -3791,12 +4012,6 @@ ${all.join(", ")}`,
                 </div>
                 {/* Scale bar + live X/Y readout, bottom-left */}
                 <div className="pointer-events-none absolute z-10" style={{ bottom: "calc(env(safe-area-inset-bottom) + 66px)", left: "calc(env(safe-area-inset-left) + 8px)" }}>
-                  {cadActive && (
-                    <p className="num mb-1.5 w-fit rounded-lg bg-[var(--navy)]/92 px-2.5 py-1 text-xs font-bold text-white shadow" role="status">
-                      X={fmt(picking?.e ?? measureCoord?.e ?? view.cx, dec)} · Y={fmt(picking?.n ?? measureCoord?.n ?? view.cy, dec)}
-                      {picking?.snapKind ? ` · ${picking.snapKind}` : ""}
-                    </p>
-                  )}
                   <div style={{ width: `${Math.max(8, scaleBar.pct)}%`, minWidth: 56 }} className="max-w-40">
                     <div className="flex h-2 overflow-hidden rounded-sm ring-1 ring-[#0B5D3B]">
                       <span className="flex-1 bg-[#0B5D3B]" />
@@ -3845,9 +4060,16 @@ ${all.join(", ")}`,
                   { id: "fit", icon: Maximize2, label: L("ملاءمة الشاشة", "Ajuster à l'écran", "Fit to screen"),
                     active: false,
                     fn: () => setView(fitView(drawing, aspectRef.current)) },
+                  { id: "coordcursor", icon: Crosshair,
+                    label: L("مؤشر قراءة الإحداثيات", "Curseur de coordonnées", "Coordinate Cursor"),
+                    active: coordCursorActive,
+                    fn: () => {
+                      if (coordCursorActive) { setCoordCursorActive(false); hideCoordinateCursor(); }
+                      else { escCad(); setCoordCursorActive(true); }
+                    } },
                   { id: "measure", icon: Ruler, label: L("قياس", "Mesure", "Measure"),
                     active: panel === "measure",
-                    fn: () => { setNavMode("select"); setPanel("measure"); setMeasureMode("distance"); setMeasurePts([]); setDrawKind(null); } },
+                    fn: () => { setCoordCursorActive(false); setNavMode("select"); setPanel("measure"); setMeasureMode("distance"); setMeasurePts([]); setDrawKind(null); } },
                   { id: "layers", icon: Layers, label: L("الطبقات", "Calques", "Layers"),
                     active: leftPanelOpen,
                     fn: () => { setNavMode("select"); setLeftPanelOpen((v) => !v); } },
@@ -4404,9 +4626,129 @@ ${all.join(", ")}`,
                     )}
                   </div>
                 )}
+                {readPoint && (
+                  <div role="status" className="mx-2 mb-2 rounded-2xl bg-[var(--surface)] px-3 py-2.5 text-[var(--ink)] shadow-lg ring-1 ring-[var(--border)]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="num min-w-0 flex-1 text-sm font-black" dir="ltr">
+                        X={formatCoordinate(readPoint.x, coordPrecision)}
+                        {" · "}
+                        Y={formatCoordinate(readPoint.y, coordPrecision)}
+                        {readPoint.snapKind && (
+                          <span className="ms-2 rounded-full bg-[var(--success)]/15 px-2 py-0.5 text-xs font-bold text-[var(--success)]">
+                            {readPoint.snapKind}
+                          </span>
+                        )}
+                      </p>
+                      <button type="button"
+                        onClick={() => void copyCoordinateText(formatCoordinatePair(readPoint, coordPrecision))}
+                        aria-label={t3(L("نسخ الإحداثيات", "Copier les coordonnées", "Copy coordinates"))}
+                        className="flex h-10 items-center gap-1.5 rounded-full bg-[var(--navy-2)] px-3 text-sm font-bold text-[var(--on-navy)] active:scale-95">
+                        {readCopied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+                        {readCopied
+                          ? t3(L("تم النسخ", "Copié", "Copied"))
+                          : t3(L("نسخ", "Copier", "Copy"))}
+                      </button>
+                      <button type="button"
+                        disabled={readPoints.length >= 500}
+                        onClick={() => setReadPoints((prev) => [...prev.slice(-499), readPoint])}
+                        className="flex h-10 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-sm font-black text-[var(--on-accent)] active:scale-95 disabled:opacity-50">
+                        <Plus size={16} aria-hidden />
+                        {t3(L("أضف للقائمة", "Ajouter à la liste", "Add to list"))}
+                        <span className="num">({readPoints.length})</span>
+                      </button>
+                      <button type="button" onClick={() => setReadPoint(null)}
+                        aria-label={t3(L("إغلاق", "Fermer", "Close"))}
+                        className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--surface-alt)] active:scale-95">
+                        <XIcon size={17} aria-hidden />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {readListOpen && (
+                  <div className="mx-2 mb-2 rounded-2xl bg-[var(--surface)] px-3 py-2.5 text-[var(--ink)] shadow-lg ring-1 ring-[var(--border)]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="flex-1 text-sm font-black">
+                        {t3(L("النقاط المقروءة", "Points lus", "Read points"))}
+                        <span className="num ms-1 text-xs text-[var(--dim)]">{readPoints.length}</span>
+                      </h3>
+                      <button type="button" disabled={readPoints.length === 0}
+                        onClick={exportReadPointsCsv}
+                        className="flex h-10 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-sm font-black text-[var(--on-accent)] active:scale-95 disabled:opacity-50">
+                        <FileDown size={16} aria-hidden /> CSV
+                      </button>
+                      <button type="button" disabled={readPoints.length === 0}
+                        onClick={() => setReadPoints([])}
+                        className="flex h-10 items-center gap-1.5 rounded-full px-3 text-sm font-bold text-[var(--danger)] ring-1 ring-[var(--danger)]/40 active:scale-95 disabled:opacity-50">
+                        <Eraser size={16} aria-hidden />
+                        {t3(L("مسح", "Effacer", "Clear"))}
+                      </button>
+                    </div>
+                    {readPoints.length === 0 ? (
+                      <p className="pt-1 text-sm text-[var(--dim)]">
+                        {t3(L("فعّل مؤشر قراءة الإحداثيات وانقر نقطة ثم «أضف للقائمة».", "Activez le curseur de coordonnées, touchez un point, puis « Ajouter à la liste ».", "Enable the Coordinate Cursor, tap a point, then Add to list."))}
+                      </p>
+                    ) : (
+                      <ul className="num max-h-36 divide-y divide-[var(--border)] overflow-y-auto pt-1" dir="ltr">
+                        {readPoints.map((p, i) => (
+                          <li key={i} className="flex items-center gap-2 py-1 text-sm font-semibold">
+                            <span className="w-10 shrink-0 font-black">P{i + 1}</span>
+                            <span className="min-w-0 flex-1 truncate">
+                              X={formatCoordinate(p.x, coordPrecision)} · Y={formatCoordinate(p.y, coordPrecision)}
+                              {p.snapKind ? ` · ${p.snapKind}` : ""}
+                            </span>
+                            <button type="button"
+                              aria-label={`${t3(L("حذف النقطة", "Supprimer le point", "Delete point"))} P${i + 1}`}
+                              onClick={() => setReadPoints((prev) => prev.filter((_, j) => j !== i))}
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--danger)] ring-1 ring-[var(--danger)]/40 active:scale-95">
+                              <Trash2 size={15} aria-hidden />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+                {/* Fixed coordinate bar: live X/Y in drawing
+                    coordinates, painted via refs (see
+                    paintCoordinateCursor), precision + read list. */}
+                <div className="flex items-center gap-2 border-t border-white/10 bg-[#0d1013] px-3 py-1.5 text-white"
+                  role="status" aria-label={t3(L("مؤشر قراءة الإحداثيات", "Curseur de coordonnées", "Coordinate Cursor"))}>
+                  <Crosshair size={15} aria-hidden className={coordCursorActive ? "shrink-0 text-[var(--accent)]" : "shrink-0 text-white/50"} />
+                  <p className="num min-w-0 flex-1 truncate text-[13px] font-black" dir="ltr">
+                    X: <span ref={coordXRef} className="text-[var(--accent)]">—</span>
+                    {" · "}
+                    Y: <span ref={coordYRef} className="text-[var(--accent)]">—</span>
+                    {" "}
+                    <span ref={coordSnapRef} className="text-xs font-bold text-green-400" />
+                  </p>
+                  <label className="flex shrink-0 items-center gap-1 text-[11px] font-bold text-white/60">
+                    {t3(L("الدقة", "Précision", "Precision"))}
+                    <select
+                      aria-label={t3(L("الدقة العشرية للإحداثيات", "Précision décimale des coordonnées", "Coordinate decimal precision"))}
+                      value={coordPrecision}
+                      onChange={(e) => {
+                        const next = Number(e.target.value);
+                        if (isCoordPrecision(next)) setCoordPrecision(next);
+                      }}
+                      className="num h-9 rounded-lg border border-white/20 bg-black px-1.5 text-white">
+                      {COORD_PRECISIONS.map((n) => (
+                        <option key={n} value={n}>{n}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <button type="button" aria-pressed={readListOpen}
+                    onClick={() => setReadListOpen((v) => !v)}
+                    aria-label={t3(L("قائمة النقاط المقروءة", "Liste des points lus", "Read points list"))}
+                    className={`flex h-9 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-black active:scale-95 ${readListOpen ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-white/10 text-white"}`}>
+                    <List size={15} aria-hidden />
+                    <span className="num">{readPoints.length}</span>
+                  </button>
+                </div>
                 <WorkspaceStatusBar
-                  coords={`E ${fmt(picking?.e ?? view.cx, dec)} · N ${fmt(picking?.n ?? view.cy, dec)}`}
-                  tool={moveEntityMode
+                  coords={`X ${formatCoordinate(picking?.e ?? view.cx, coordPrecision)} · Y ${formatCoordinate(picking?.n ?? view.cy, coordPrecision)}`}
+                  tool={coordCursorActive
+                    ? t3(L("مؤشر قراءة الإحداثيات", "Curseur de coordonnées", "Coordinate Cursor"))
+                    : moveEntityMode
                     ? t3(L("نقل عنصر", "Déplacer entité", "Move entity"))
                     : surveyTool ? surveyToolLabel(surveyTool)
                     : insertKind ?? drawKind ?? (measureMode !== "none" ? measureMode : panel ?? (navMode === "pan"
@@ -4437,7 +4779,7 @@ ${all.join(", ")}`,
                     { key: "color", icon: Palette, label: L("لون", "Couleur", "Color") },
                   ] as const).map(({ key, icon: Icon, label }) => (
                     <button key={key} type="button" aria-pressed={panel === key}
-                      onClick={() => setPanel(panel === key ? null : key)}
+                      onClick={() => { setCoordCursorActive(false); setPanel(panel === key ? null : key); }}
                       className={`flex min-w-[72px] flex-1 flex-col items-center gap-0.5 px-2 py-2 text-[11px] font-bold active:scale-95 ${panel === key ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-white"}`}>
                       <Icon size={21} aria-hidden />{t3(label)}
                     </button>
