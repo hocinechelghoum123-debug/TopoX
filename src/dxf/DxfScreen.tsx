@@ -15,7 +15,7 @@ AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
   X as XIcon,
   Circle, FlipHorizontal2, Minus, Move, PenTool, Pentagon,
   Plus, RotateCw, Scaling, Spline, Square, StickyNote, Waypoints,
-  Star, MoreVertical, Palette, Mic, Image as ImageIcon, ArrowUpRight,
+  MoreVertical, Palette, Mic, Image as ImageIcon, ArrowUpRight,
   Cloud, Slash, Scissors, Expand, Slice, CornerUpRight, List, Hash, Gauge, CircleDot, Diameter, ChevronRight,
   Radius, Baseline, AudioLines, FolderOpen, SlidersHorizontal,
   Calculator, Compass, Table, Tag, Navigation, PictureInPicture2,
@@ -58,8 +58,8 @@ import {
 import { L, tri, useTri } from "../field/tri";
 import { PromptDialog, type PromptRequest } from "./PromptDialog";
 import {
-  loadAnnotations, loadEntityMoves, loadEntityOverrides, loadFavorites, loadMarkup, loadRecent,
-  recentBlobKey, saveAnnotations, saveEntityMoves, saveEntityOverrides, saveFavorites,
+  loadAnnotations, loadEntityMoves, loadEntityOverrides, loadMarkup, loadRecent,
+  recentBlobKey, saveAnnotations, saveEntityMoves, saveEntityOverrides,
   saveMarkup, saveRecent, withDeadline,
   type CadPanel, type DrawKind, type MarkupShape, type MeasureMode,
   type MeasurePoint, type NotePin, type RecentFile,
@@ -290,9 +290,7 @@ export function DxfScreen({
   const [recentNotice, setRecentNotice] = useState("");
   // Original file awaiting on-device storage once it opens OK.
   const pendingStoreRef = useRef<{ name: string; file: File; alreadyStored: boolean } | null>(null);
-  // FastView-style home + reader chrome state.
-  const [homeTab, setHomeTab] = useState<"recent" | "favorites" | "drawings">("recent");
-  const [favorites, setFavorites] = useState<string[]>(loadFavorites);
+  // Reader chrome state.
   const [darkCanvas, setDarkCanvas] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [importMenuOpen, setImportMenuOpen] = useState(false);
@@ -2556,7 +2554,7 @@ ${all.join(", ")}`,
       <div
         className={drawing
           ? "flex min-h-0 flex-1 flex-col overflow-y-auto"
-          : "relative min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+112px)] pt-4"}
+          : "relative flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+112px)] pt-4"}
         style={drawing ? undefined : {
           backgroundColor: "#050807",
           backgroundImage:
@@ -2771,7 +2769,7 @@ ${all.join(", ")}`,
         )}
         {!drawing && !busy && (
           <section aria-label={t3(L("مساحة عمل CAD فارغة", "Espace CAD vide", "Empty CAD workspace"))}
-            className="pointer-events-none flex min-h-[34dvh] flex-col items-center justify-center px-4 text-center text-white">
+            className="pointer-events-none flex min-h-0 flex-1 flex-col items-center justify-center px-4 text-center text-white">
             <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/5 ring-1 ring-[var(--accent)]/50">
               <Crosshair size={32} aria-hidden className="text-[var(--accent)]" />
             </span>
@@ -2780,9 +2778,9 @@ ${all.join(", ")}`,
             </h2>
             <p className="mt-1 max-w-sm text-sm leading-relaxed text-white/65">
               {t3(L(
-                "اضغط زر + لاستيراد DWG أو DXF أو PDF، أو افتح ملفاً سابقاً من الأسفل.",
-                "Touchez + pour importer DWG, DXF ou PDF, ou rouvrez un fichier ci-dessous.",
-                "Tap + to import a DWG, DXF or PDF, or reopen a previous file below.",
+                "اضغط زر + لاستيراد DWG أو DXF أو PDF.",
+                "Touchez + pour importer DWG, DXF ou PDF.",
+                "Tap + to import a DWG, DXF or PDF.",
               ))}
             </p>
             <p className="num mt-3 flex gap-1.5 text-xs font-black" aria-hidden>
@@ -2792,89 +2790,6 @@ ${all.join(", ")}`,
             </p>
             <p className="num mt-3 text-[11px] font-bold text-white/40" aria-hidden>X → · Y ↑ · N ↑</p>
           </section>
-        )}
-        {!drawing && (
-          <Card className="!p-0 overflow-hidden">
-            <div role="tablist" aria-label={t3(L("ملفات المخططات", "Fichiers de plans", "Drawing files"))}
-              className="flex bg-[var(--navy)] text-[var(--on-navy)]">
-              {([
-                { key: "recent", label: L("حديثة", "Récents", "Recent") },
-                { key: "favorites", label: L("المفضلة", "Favoris", "Favorites") },
-                { key: "drawings", label: L("المخططات", "Plans", "Drawings") },
-              ] as const).map(({ key, label }) => (
-                <button key={key} type="button" role="tab" aria-selected={homeTab === key}
-                  onClick={() => setHomeTab(key)}
-                  className={`min-h-12 flex-1 px-3 py-3 text-sm font-bold active:scale-95 ${homeTab === key ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--on-navy)]/75 hover:text-[var(--on-navy)]"}`}>
-                  {t3(label)}
-                </button>
-              ))}
-              <label htmlFor="topox-cad-file" onClick={() => log(t("فتح منتقي الملفات"))}
-                aria-label={t3(L("رفع ملف", "Charger un fichier", "Upload file"))}
-                className="flex w-14 cursor-pointer items-center justify-center bg-[var(--navy-2)] text-[var(--accent)] active:scale-95">
-                <Plus size={24} aria-hidden />
-              </label>
-            </div>
-            <ul className="divide-y divide-[var(--border)]">
-              {(homeTab === "drawings"
-                ? library.filter((item) => /\.(dwg|dxf)$/i.test(item.name)).map((item) => ({
-                    name: item.name, size: item.sizeBytes ?? 0, at: item.createdAt,
-                    source: t3(L("المكتبة", "Bibliothèque", "Library")), entry: null as RecentFile | null, item,
-                  }))
-                : recent
-                    .filter((entry) => homeTab === "recent" || favorites.includes(entry.name))
-                    .map((entry) => ({
-                      name: entry.name, size: entry.size, at: entry.at,
-                      source: entry.blobKey
-                        ? t3(L("محفوظ على الجهاز", "Conservé sur l'appareil", "Kept on device"))
-                        : recentLibraryItem(entry)
-                          ? t3(L("المكتبة", "Bibliothèque", "Library"))
-                          : t3(L("الجهاز", "Appareil", "Device")),
-                      entry: entry as RecentFile | null, item: null,
-                    }))
-              ).map((row) => {
-                const fav = favorites.includes(row.name);
-                const openRow = () => void reopenRecent(
-                  row.entry ?? { name: row.name, size: row.size, at: row.at, libraryId: row.item?.id });
-                return (
-                  <li key={`${row.name}-${row.at}`} className="flex items-center gap-2.5 px-3.5 py-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--tint-green)] text-[var(--navy-2)]"><FolderOpen size={22} aria-hidden /></span>
-                    <button type="button" onClick={openRow}
-                      aria-label={`${t("فتح")} ${row.name}`}
-                      className="min-w-0 flex-1 text-start active:scale-[0.99]">
-                      <span className="num block truncate font-bold">{row.name}</span>
-                      <span className="num block text-xs text-[var(--dim)]">
-                        {formatDateTime(lang, row.at)}{row.size ? ` · ${formatMb(row.size)} MB` : ""} · {row.source}
-                      </span>
-                    </button>
-                    <button type="button" aria-pressed={fav}
-                      aria-label={`${t3(L("مفضلة", "Favori", "Favorite"))} ${row.name}`}
-                      onClick={() => setFavorites((prev) => {
-                        const next = fav ? prev.filter((n) => n !== row.name) : [...prev, row.name];
-                        saveFavorites(next);
-                        return next;
-                      })}
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95">
-                      <Star size={20} aria-hidden className={fav ? "fill-[var(--accent)] text-[var(--accent-ink)]" : "text-[var(--dim)]"} />
-                    </button>
-                    <button type="button"
-                      onClick={openRow}
-                      aria-label={`${t("فتح")} ${row.name}`}
-                      className="flex h-11 shrink-0 items-center rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] active:scale-95">
-                      {t("فتح")}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            {((homeTab !== "drawings" && recent.filter((e) => homeTab === "recent" || favorites.includes(e.name)).length === 0)
-              || (homeTab === "drawings" && library.filter((i) => /\.(dwg|dxf)$/i.test(i.name)).length === 0)) && (
-              <p className="px-4 py-6 text-center text-sm text-[var(--dim)]">
-                {homeTab === "favorites"
-                  ? t3(L("لا مفضلة بعد، اضغط النجمة بجانب أي ملف.", "Aucun favori, touchez l'étoile.", "No favorites yet, tap the star beside a file."))
-                  : t3(L("لا ملفات بعد، اضغط + لرفع DWG أو DXF.", "Aucun fichier, touchez + pour charger.", "No files yet, tap + to upload a DWG or DXF."))}
-              </p>
-            )}
-          </Card>
         )}
         {recent.length > 0 && (
           <Card className={`!p-4 ${!drawing || (drawing && !showDetails) ? "hidden" : ""}`}>

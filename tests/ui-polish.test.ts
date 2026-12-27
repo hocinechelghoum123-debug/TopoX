@@ -28,13 +28,14 @@ describe("UI polish guards", () => {
     expect(app).toContain("var(--nav-active)");
   });
 
-  test("reader entry is theme-aware, no harsh black tab bar", () => {
+  test("reader entry is a clean dark CAD stage with no file tab bar", () => {
     const dxf = read("src/dxf/DxfScreen.tsx");
-    // Entry tab bar is deep green; #111 remains only on the dark
-    // drawing canvas tool bars.
-    expect(dxf).toContain('role="tablist"');
+    // Recent/Favorites/Drawings entry section removed at Hocine's
+    // request; the floating add-file button is the entry action.
+    expect(dxf).not.toContain('role="tablist"');
     expect(dxf).not.toContain('className="flex bg-[#111] text-white"');
     expect(dxf).toContain("var(--warning-bg)");
-    expect(dxf).toContain("var(--tint-green)");
+    expect(dxf).toContain('bg-[#050807]');
+    expect(dxf).toContain('L("إضافة ملف", "Ajouter un fichier", "Add file")');
   });
 });

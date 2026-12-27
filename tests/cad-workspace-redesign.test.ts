@@ -42,6 +42,26 @@ describe("professional CAD workspace redesign", () => {
     expect(screen).toContain("Add another file");
   });
 
+  test("entry has no recent/favorites/drawings section; CAD stage fills the space", () => {
+    expect(screen).not.toContain("homeTab");
+    expect(screen).not.toContain('role="tablist"');
+    expect(screen).not.toContain('L("حديثة", "Récents", "Recent")');
+    expect(screen).not.toContain('L("المفضلة", "Favoris", "Favorites")');
+    expect(screen).not.toContain('L("المخططات", "Plans", "Drawings")');
+    expect(screen).not.toContain("loadFavorites");
+    expect(screen).not.toContain("saveFavorites");
+    expect(screen).toContain(
+      'className="pointer-events-none flex min-h-0 flex-1 flex-col items-center justify-center px-4 text-center text-white"',
+    );
+    expect(screen).toContain('"relative flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto');
+    // Stored files/data and reopen plumbing are untouched: only the
+    // entry section UI was removed.
+    expect(screen).toContain("loadRecent");
+    expect(screen).toContain("saveRecent");
+    expect(screen).toContain("recentBlobKey");
+    expect(screen).toContain("const reopenRecent = async");
+  });
+
   test("dark grid workspace with axes, grid on by default", () => {
     expect(screen).toContain("useState(true);\n  const [importMenuOpen");
     expect(screen).toContain('darkCanvas ? "#050807"');
