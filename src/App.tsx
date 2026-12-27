@@ -244,6 +244,11 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
   }, [prefs.theme, prefs.hints]);
   const [route, setRoute] = useState<Route>(() =>
     typeof window === "undefined" ? { kind: "home" } : routeFromHash(window.location.hash));
+  // A PDF picked inside the DWG workspace opens in the plan viewer;
+  // the File stays in memory only (never uploaded) and Back returns
+  // to the DWG workspace it came from.
+  const [pendingPlanFile, setPendingPlanFile] = useState<File | null>(null);
+  const [planBackToDxf, setPlanBackToDxf] = useState(false);
   // Heavy screens are NOT preloaded at startup: executing the DXF,
   // Mini CAD, reports and plan-file modules right after first paint
   // put enough memory/CPU pressure on iPhone to get the web view
@@ -262,6 +267,7 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
   const go = (r: Route) => {
+    if (r.kind !== "planfiles") setPlanBackToDxf(false);
     const hash = routeToHash(r);
     if (window.location.hash !== hash) {
       window.history.pushState(null, "", hash);
@@ -336,6 +342,11 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
                 dec={state.settings.coordDecimals}
                 onBack={() => go({ kind: "home" })}
                 onOpenProject={(id) => go({ kind: "project", id })}
+                onImportPdf={(file) => {
+                  setPendingPlanFile(file);
+                  setPlanBackToDxf(true);
+                  go({ kind: "planfiles" });
+                }}
               />
           )
         )}
@@ -388,7 +399,14 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
           <PlanFilesScreen
             state={state}
             initialLibraryId={route.libraryId}
-            onBack={() => go({ kind: "library" })}
+            initialFile={pendingPlanFile}
+            onInitialFileConsumed={() => setPendingPlanFile(null)}
+            onBack={() => {
+              const backToDxf = planBackToDxf;
+              setPendingPlanFile(null);
+              setPlanBackToDxf(false);
+              go(backToDxf ? { kind: "dxf" } : { kind: "library" });
+            }}
             onOpenProject={(id) => go({ kind: "project", id })}
           />
         )}

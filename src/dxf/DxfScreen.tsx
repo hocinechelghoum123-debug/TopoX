@@ -16,9 +16,10 @@ AlertTriangle, ArrowRightLeft, ArrowUp, Check, Clock, Copy, Crosshair,
   Circle, FlipHorizontal2, Minus, Move, PenTool, Pentagon,
   Plus, RotateCw, Scaling, Spline, Square, StickyNote, Waypoints,
   Star, MoreVertical, Palette, Mic, Image as ImageIcon, ArrowUpRight,
-  Cloud, Slash, Scissors, Expand, Slice, CornerUpRight, RefreshCw, List, Hash, Gauge, CircleDot, Diameter, ChevronRight,
-  Radius, Baseline, AudioLines, FolderOpen, PanelLeft, SlidersHorizontal,
-  Calculator, Compass, Table, Tag, Navigation, PictureInPicture2, } from "lucide-react";
+  Cloud, Slash, Scissors, Expand, Slice, CornerUpRight, List, Hash, Gauge, CircleDot, Diameter, ChevronRight,
+  Radius, Baseline, AudioLines, FolderOpen, SlidersHorizontal,
+  Calculator, Compass, Table, Tag, Navigation, PictureInPicture2,
+  MousePointer2, Hand, ZoomIn, FileText, } from "lucide-react";
 import { api } from "../api";
 import { deleteBlob, getBlob, putBlob } from "../local/store";
 
@@ -164,7 +165,7 @@ function ProgressBar({ label, pct }: { label: string; pct?: number | null }) {
 }
 
 export function DxfScreen({
-  prefs, projects, allPoints, library, dec, onBack, onOpenProject,
+  prefs, projects, allPoints, library, dec, onBack, onOpenProject, onImportPdf,
 }: {
   prefs: Prefs;
   projects: Project[];
@@ -173,6 +174,7 @@ export function DxfScreen({
   dec: number;
   onBack: () => void;
   onOpenProject: (id: number) => void;
+  onImportPdf?: (file: File) => void;
 }) {
   const { t, tk, lang } = useT();
   const t3 = useTri();
@@ -292,7 +294,9 @@ export function DxfScreen({
   const [homeTab, setHomeTab] = useState<"recent" | "favorites" | "drawings">("recent");
   const [favorites, setFavorites] = useState<string[]>(loadFavorites);
   const [darkCanvas, setDarkCanvas] = useState(true);
-  const [showGrid, setShowGrid] = useState(false);
+  const [showGrid, setShowGrid] = useState(true);
+  const [importMenuOpen, setImportMenuOpen] = useState(false);
+  const [navMode, setNavMode] = useState<"select" | "pan" | "zoom">("select");
   const [hideAnnotations, setHideAnnotations] = useState(false);
   const [hideMeasure, setHideMeasure] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
@@ -355,6 +359,9 @@ export function DxfScreen({
   } | null>(null);
   const [savedToLibrary, setSavedToLibrary] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const dwgInputRef = useRef<HTMLInputElement>(null);
+  const dxfInputRef = useRef<HTMLInputElement>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const gestureRef = useRef<{
@@ -1106,6 +1113,12 @@ export function DxfScreen({
       return;
     }
     setRecentNotice("");
+    setImportMenuOpen(false);
+    if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") {
+      if (onImportPdf) { onImportPdf(file); return; }
+      setError(t3(L("افتح PDF من قارئ المخططات في المكتبة.", "Ouvrez le PDF depuis le lecteur de plans.", "Open the PDF from the plan reader in the library.")));
+      return;
+    }
     setPicked({ name: file.name, sizeMb: formatMb(file.size), type: file.type || "—" });
     log(`${t("تم اختيار الملف")}: ${file.name} · ${formatMb(file.size)} MB · type=${file.type || "—"}`);
     if (!parsing && !converting) void readFile(file, alreadyStored);
@@ -2364,6 +2377,7 @@ ${all.join(", ")}`,
     return null;
   };
   const escCad = () => {
+    setNavMode("select");
     setPanel(null);
     setDrawKind(null);
     setSurveyTool(null);
@@ -2514,10 +2528,10 @@ ${all.join(", ")}`,
   // app; an open drawing is a full-screen canvas with only the
   // reader's top bar + bottom tool tabs overlaying it.
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg)]">
+    <div data-cad-state={busy ? "loading" : drawing ? "drawing" : "empty"} className="flex h-dvh w-full flex-col overflow-hidden bg-[#050807]">
       {!drawing && (
         <header
-          className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur"
+          className="flex shrink-0 items-center gap-2 border-b border-white/10 bg-[#0a100d] text-white"
           style={{
             paddingTop: "calc(env(safe-area-inset-top) + 10px)",
             paddingBottom: 10,
@@ -2529,19 +2543,31 @@ ${all.join(", ")}`,
             type="button"
             onClick={onBack}
             aria-label={t("رجوع")}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-sm ring-1 ring-[var(--border)] active:scale-95"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/15 active:scale-95"
           >
             <ChevronRight size={22} aria-hidden className="ltr:rotate-180" />
           </button>
-          <h1 className="flex min-w-0 flex-1 items-center gap-2.5 truncate text-xl font-bold leading-snug text-[var(--text)]">
+          <h1 className="flex min-w-0 flex-1 items-center gap-2.5 truncate text-xl font-bold leading-snug text-white">
             <span aria-hidden className="h-8 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
             {t("قراءة DXF / DWG")}
           </h1>
         </header>
       )}
-      <div className={drawing
-        ? "flex min-h-0 flex-1 flex-col overflow-y-auto"
-        : "min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+112px)] pt-4"}>
+      <div
+        className={drawing
+          ? "flex min-h-0 flex-1 flex-col overflow-y-auto"
+          : "relative min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+112px)] pt-4"}
+        style={drawing ? undefined : {
+          backgroundColor: "#050807",
+          backgroundImage:
+            "linear-gradient(to right, transparent calc(50% - 0.5px), rgba(245,196,0,0.35) 50%, transparent calc(50% + 0.5px)),"
+            + "linear-gradient(to bottom, transparent calc(50% - 0.5px), rgba(245,196,0,0.35) 50%, transparent calc(50% + 0.5px)),"
+            + "linear-gradient(to right, rgba(245,196,0,0.07) 1px, transparent 1px),"
+            + "linear-gradient(to bottom, rgba(245,196,0,0.07) 1px, transparent 1px),"
+            + "linear-gradient(to right, rgba(22,163,74,0.16) 1px, transparent 1px),"
+            + "linear-gradient(to bottom, rgba(22,163,74,0.16) 1px, transparent 1px)",
+          backgroundSize: "100% 100%, 100% 100%, 28px 28px, 28px 28px, 140px 140px, 140px 140px",
+        }}>
         <label
           htmlFor="topox-cad-file"
           aria-label={t("اختر ملف DXF أو DWG")}
@@ -2662,6 +2688,15 @@ ${all.join(", ")}`,
           }}
         />
 
+        <input ref={dwgInputRef} type="file" accept=".dwg,*/*" className="sr-only"
+          aria-label={t3(L("استيراد DWG", "Importer DWG", "Import DWG"))}
+          onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; onPick(file); }} />
+        <input ref={dxfInputRef} type="file" accept=".dxf,*/*" className="sr-only"
+          aria-label={t3(L("استيراد DXF", "Importer DXF", "Import DXF"))}
+          onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; onPick(file); }} />
+        <input ref={pdfInputRef} type="file" accept=".pdf,application/pdf,*/*" className="sr-only"
+          aria-label={t3(L("استيراد PDF", "Importer PDF", "Import PDF"))}
+          onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; onPick(file); }} />
         <input ref={imageInputRef} type="file" accept="image/*" className="sr-only"
           aria-label={t3(L("اختر صورة للتعليق", "Choisir une image", "Choose annotation image"))}
           onChange={(e) => {
@@ -2689,7 +2724,7 @@ ${all.join(", ")}`,
           }} />
         {busy && (
           <div role="alertdialog" aria-label={t3(L("جارٍ فتح الملف", "Ouverture du fichier", "Opening file"))}
-            className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-black/85 px-6 text-center text-white">
+            className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-[#050807]/95 px-6 text-center text-white" style={{ backgroundImage: "linear-gradient(to right, rgba(245,196,0,0.07) 1px, transparent 1px),linear-gradient(to bottom, rgba(245,196,0,0.07) 1px, transparent 1px)", backgroundSize: "28px 28px" }}>
             <LoaderCircle size={48} aria-hidden className="animate-spin text-[var(--accent)]" />
             <p className="num mt-4 max-w-full truncate text-lg font-black">
               {converting?.name ?? parsingInfo?.name ?? fileName}
@@ -2733,6 +2768,30 @@ ${all.join(", ")}`,
           <p role="status" className={`rounded-xl bg-[var(--accent)]/15 px-3 py-2 font-bold text-[var(--accent-ink)] ${drawing ? "order-2 mx-4 mt-4 shrink-0" : ""}`}>
             {recentNotice}
           </p>
+        )}
+        {!drawing && !busy && (
+          <section aria-label={t3(L("مساحة عمل CAD فارغة", "Espace CAD vide", "Empty CAD workspace"))}
+            className="pointer-events-none flex min-h-[34dvh] flex-col items-center justify-center px-4 text-center text-white">
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/5 ring-1 ring-[var(--accent)]/50">
+              <Crosshair size={32} aria-hidden className="text-[var(--accent)]" />
+            </span>
+            <h2 className="mt-3 text-xl font-black">
+              {t3(L("مساحة عمل CAD جاهزة", "Espace de travail CAD prêt", "CAD workspace ready"))}
+            </h2>
+            <p className="mt-1 max-w-sm text-sm leading-relaxed text-white/65">
+              {t3(L(
+                "اضغط زر + لاستيراد DWG أو DXF أو PDF، أو افتح ملفاً سابقاً من الأسفل.",
+                "Touchez + pour importer DWG, DXF ou PDF, ou rouvrez un fichier ci-dessous.",
+                "Tap + to import a DWG, DXF or PDF, or reopen a previous file below.",
+              ))}
+            </p>
+            <p className="num mt-3 flex gap-1.5 text-xs font-black" aria-hidden>
+              {["DWG", "DXF", "PDF"].map((ext) => (
+                <span key={ext} className="rounded-full bg-white/10 px-2.5 py-1 ring-1 ring-white/15">{ext}</span>
+              ))}
+            </p>
+            <p className="num mt-3 text-[11px] font-bold text-white/40" aria-hidden>X → · Y ↑ · N ↑</p>
+          </section>
         )}
         {!drawing && (
           <Card className="!p-0 overflow-hidden">
@@ -3023,62 +3082,16 @@ ${all.join(", ")}`,
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
                   <XIcon size={19} aria-hidden />
                 </button>
-                <label htmlFor="topox-cad-file" onClick={() => log(t("فتح منتقي الملفات"))}
-                  aria-label={t3(L("رفع ملف", "Charger un fichier", "Upload file"))}
-                  className="flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--accent)] px-3 font-black text-[var(--on-accent)] active:scale-95">
-                  <Upload size={17} aria-hidden />
-                  <span className="hidden sm:inline">{t3(L("رفع ملف", "Charger", "Upload"))}</span>
-                </label>
                 <span className="num min-w-0 flex-1 truncate text-sm font-bold">{fileName}</span>
                 <button type="button" aria-label={t3(L("حفظ", "Enregistrer", "Save"))}
                   onClick={() => { saveMarkup(fileName, shapes); saveEntityMoves(fileName, entityMoves); saveEntityOverrides(fileName, entityOverrides); saveAnnotations(fileName, { notes: pins, measurements: pinnedMeasurements, pdfPins }); setToolMsg(t3(L("حُفظت التعليقات والرسم والعناصر المنقولة على الجهاز", "Annotations et entités déplacées enregistrées", "Markup, notes and moved entities saved on device"))); }}
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
                   <Save size={18} aria-hidden />
                 </button>
-                <button type="button" disabled={undoStack.length === 0} onClick={undoShapes}
-                  aria-label={t3(L("تراجع", "Annuler", "Undo"))}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95 disabled:opacity-40">
-                  <Undo2 size={18} aria-hidden />
-                </button>
-                <button type="button" disabled={redoStack.length === 0} onClick={redoShapes}
-                  aria-label={t3(L("إعادة", "Rétablir", "Redo"))}
-                  className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95 disabled:opacity-40 sm:flex">
-                  <Redo2 size={18} aria-hidden />
-                </button>
-                <button type="button" aria-label={t3(L("تكبير للحدود", "Zoom limites", "Zoom extents"))}
-                  onClick={() => setView(fitAllView(drawing, aspectRef.current))}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
-                  <Expand size={18} aria-hidden />
-                </button>
                 <button type="button" aria-label={t3(L("بحث عن نص", "Rechercher du texte", "Find text"))} aria-pressed={findOpen}
                   onClick={() => { setFindOpen((v) => !v); setPanel("layer"); }}
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
                   <Search size={18} aria-hidden />
-                </button>
-                <button type="button" aria-label={t3(L("إعادة توليد وملاءمة", "Régénérer", "Regen / fit"))}
-                  onClick={() => { setView(fitView(drawing, aspectRef.current)); setStrokeBoost((v) => v); setToolMsg("Regen ✓"); }}
-                  className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95 sm:flex">
-                  <RefreshCw size={18} aria-hidden />
-                </button>
-                <button type="button" aria-label={t3(L("قياس مسافة", "Mesurer une distance", "Measure distance"))}
-                  onClick={() => { setPanel("measure"); setMeasureMode("distance"); setMeasurePts([]); setDrawKind(null); }}
-                  className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95 sm:flex">
-                  <Ruler size={18} aria-hidden />
-                </button>
-                <button type="button" aria-label={t3(L("تصدير DXF المعدّل", "Exporter DXF modifié", "Export edited DXF"))}
-                  onClick={exportEditedDxf}
-                  className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95 sm:flex">
-                  <FileDown size={18} aria-hidden />
-                </button>
-                <button type="button" aria-label={t3(L("الطبقات والعناصر", "Calques et objets", "Layers and objects"))} aria-pressed={leftPanelOpen}
-                  onClick={() => setLeftPanelOpen((v) => !v)}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
-                  <PanelLeft size={18} aria-hidden />
-                </button>
-                <button type="button" aria-label={t3(L("الخصائص", "Propriétés", "Properties"))} aria-pressed={rightPanelOpen}
-                  onClick={() => setRightPanelOpen((v) => !v)}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 active:scale-95">
-                  <SlidersHorizontal size={18} aria-hidden />
                 </button>
                 <button type="button" aria-label={t3(L("المزيد", "Plus", "More"))} aria-expanded={overflowOpen}
                   onClick={() => setOverflowOpen((v) => !v)}
@@ -3131,12 +3144,12 @@ ${all.join(", ")}`,
                   overscrollBehavior: "none",
                   WebkitTouchCallout: "none",
                   userSelect: "none",
-                  background: darkCanvas ? "#000000" : "#fdfefe",
+                  background: darkCanvas ? "#050807" : "#fdfefe",
                   backgroundImage: showGrid
-                    ? "linear-gradient(to right, rgba(245,196,0,0.14) 1px, transparent 1px),"
-                      + "linear-gradient(to bottom, rgba(245,196,0,0.14) 1px, transparent 1px),"
-                      + "linear-gradient(to right, rgba(22,163,74,0.25) 1px, transparent 1px),"
-                      + "linear-gradient(to bottom, rgba(22,163,74,0.25) 1px, transparent 1px)"
+                    ? "linear-gradient(to right, rgba(245,196,0,0.08) 1px, transparent 1px),"
+                      + "linear-gradient(to bottom, rgba(245,196,0,0.08) 1px, transparent 1px),"
+                      + "linear-gradient(to right, rgba(22,163,74,0.18) 1px, transparent 1px),"
+                      + "linear-gradient(to bottom, rgba(22,163,74,0.18) 1px, transparent 1px)"
                     : "none",
                   backgroundSize: "28px 28px, 28px 28px, 140px 140px, 140px 140px",
                 }}
@@ -3179,6 +3192,10 @@ ${all.join(", ")}`,
                       } else if (measureMode !== "none" || drawKind || surveyTool || insertKind) {
                         const rect = e.currentTarget.getBoundingClientRect();
                         setPicking(toPlan(e.clientX, e.clientY, rect));
+                      } else if (navMode !== "select") {
+                        // Pan / Zoom navigation modes: never grab an
+                        // entity or shape; the gesture moves the view
+                        // (pan) or zooms on tap (zoom, on pointer-up).
                       } else {
                         // No draw/measure tool: a tap on a markup
                         // shape drags it; a tap on a SOURCE entity
@@ -3355,6 +3372,12 @@ ${all.join(", ")}`,
                           : draftPts;
                         finishShape(drawKind, pts);
                       } else setDraftPts([]);
+                    } else if (navMode === "zoom" && measureMode === "none" && !drawKind
+                      && !surveyTool && !insertKind && wasSingle && gesture && !gesture.pinched
+                      && Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY) < 12) {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pt = toPlan(e.clientX, e.clientY, rect);
+                      scheduleView({ cx: pt.e, cy: pt.n, w: viewRef.current.w / 1.6 });
                     } else if ((measureMode !== "none" || drawKind || surveyTool || insertKind) && wasSingle
                       && gesture && !gesture.pinched) {
                       const rect = e.currentTarget.getBoundingClientRect();
@@ -3415,6 +3438,14 @@ ${all.join(", ")}`,
                     stroke="#0B5D3B" strokeWidth={view.w / 500} strokeDasharray={`${view.w / 60} ${view.w / 90}`} opacity={0.55} />
                   <line x1={view.cx - view.w / 2} y1={0} x2={view.cx + view.w / 2} y2={0}
                     stroke="#0B5D3B" strokeWidth={view.w / 500} strokeDasharray={`${view.w / 60} ${view.w / 90}`} opacity={0.55} />
+                  {view.cx - view.w / 2 < 0 && 0 < view.cx + view.w / 2 && (
+                    <text x={view.w / 90} y={-view.cy - view.w / aspect / 2 + view.w / 24}
+                      fontSize={view.w / 34} fontWeight={800} fill="#F5C400" opacity={0.8}>Y</text>
+                  )}
+                  {view.cy - view.w / aspect / 2 < 0 && 0 < view.cy + view.w / aspect / 2 && (
+                    <text x={view.cx + view.w / 2 - view.w / 24} y={-view.w / 90}
+                      fontSize={view.w / 34} fontWeight={800} fill="#F5C400" opacity={0.8}>X</text>
+                  )}
                   {/* Selected source entity (drag overlay while moving) */}
                   {selectedEntity && selectionKind === "entity"
                     && entityOverlay(selectedEntity, entityDrag?.de ?? 0, entityDrag?.dn ?? 0)}
@@ -3739,7 +3770,7 @@ ${all.join(", ")}`,
                   if (!lastPt) return null;
                   const mw = view.w / prefs.magnifierZoom;
                   return (
-                    <div className="pointer-events-none absolute left-2 z-10 h-28 w-28 overflow-hidden rounded-2xl shadow-lg ring-2 ring-[var(--accent)]" style={{ bottom: "calc(env(safe-area-inset-bottom) + 120px)" }}>
+                    <div className="pointer-events-none absolute start-2 z-10 h-28 w-28 overflow-hidden rounded-2xl shadow-lg ring-2 ring-[var(--accent)]" style={{ bottom: "calc(env(safe-area-inset-bottom) + 120px)" }}>
                       <DxfCanvas
                         entities={shownEntities}
                         bboxes={bboxes}
@@ -3814,7 +3845,7 @@ ${all.join(", ")}`,
                   </p>
                 )}
                 {/* Zoom +/- floating, left edge */}
-                <div className="absolute top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1.5" style={{ left: "calc(env(safe-area-inset-left) + 8px)" }}
+                <div className="absolute start-2 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1.5"
                   onPointerDown={(e) => e.stopPropagation()}>
                   <button type="button" aria-label={t("تكبير")} onPointerDown={(e) => { e.stopPropagation(); zoomBy(1 / 1.4); }}
                     className="flex h-11 w-11 touch-manipulation items-center justify-center rounded-full bg-white/95 text-[#0B5D3B] shadow ring-1 ring-[var(--border)] active:scale-95">
@@ -3880,6 +3911,65 @@ ${all.join(", ")}`,
                 )}
               </div>
 
+              {/* Organized CAD tool rail: select / pan / zoom /
+                  measure / layers / properties / undo / redo. */}
+              <nav aria-label={t3(L("شريط أدوات CAD", "Barre d'outils CAD", "CAD toolbar"))}
+                className="absolute end-2 z-30 flex max-h-[calc(100dvh-240px)] flex-col gap-1 overflow-y-auto rounded-2xl bg-[#111]/92 p-1 text-white shadow-xl ring-1 ring-white/15"
+                style={{ top: "calc(env(safe-area-inset-top) + 112px)" }}
+                onPointerDown={(e) => e.stopPropagation()}>
+                {([
+                  { id: "select", icon: MousePointer2, label: L("تحديد", "Sélection", "Select"),
+                    active: navMode === "select" && !cadActive,
+                    fn: () => { escCad(); setNavMode("select"); } },
+                  { id: "pan", icon: Hand, label: L("تحريك العرض", "Déplacer la vue", "Pan"),
+                    active: navMode === "pan",
+                    fn: () => { escCad(); setNavMode("pan"); } },
+                  { id: "zoom", icon: ZoomIn, label: L("تكبير بالنقر", "Zoom au toucher", "Zoom"),
+                    active: navMode === "zoom",
+                    fn: () => { escCad(); setNavMode("zoom"); } },
+                  { id: "fit", icon: Maximize2, label: L("ملاءمة الشاشة", "Ajuster à l'écran", "Fit to screen"),
+                    active: false,
+                    fn: () => setView(fitView(drawing, aspectRef.current)) },
+                  { id: "measure", icon: Ruler, label: L("قياس", "Mesure", "Measure"),
+                    active: panel === "measure",
+                    fn: () => { setNavMode("select"); setPanel("measure"); setMeasureMode("distance"); setMeasurePts([]); setDrawKind(null); } },
+                  { id: "layers", icon: Layers, label: L("الطبقات", "Calques", "Layers"),
+                    active: leftPanelOpen,
+                    fn: () => { setNavMode("select"); setLeftPanelOpen((v) => !v); } },
+                  { id: "properties", icon: SlidersHorizontal, label: L("الخصائص", "Propriétés", "Properties"),
+                    active: rightPanelOpen,
+                    fn: () => { setNavMode("select"); setRightPanelOpen((v) => !v); } },
+                ] as const).map(({ id, icon: Icon, label, active, fn }) => (
+                  <button key={id} type="button" aria-label={t3(label)} aria-pressed={active}
+                    title={t3(label)} onClick={fn}
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl active:scale-95 ${active ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-white/10 text-white"}`}>
+                    <Icon size={20} aria-hidden />
+                  </button>
+                ))}
+                <span className="mx-1 border-t border-white/15" aria-hidden />
+                <button type="button" disabled={undoStack.length === 0} onClick={undoShapes}
+                  aria-label={t3(L("تراجع", "Annuler", "Undo"))}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10 active:scale-95 disabled:opacity-40">
+                  <Undo2 size={20} aria-hidden />
+                </button>
+                <button type="button" disabled={redoStack.length === 0} onClick={redoShapes}
+                  aria-label={t3(L("إعادة", "Rétablir", "Redo"))}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10 active:scale-95 disabled:opacity-40">
+                  <Redo2 size={20} aria-hidden />
+                </button>
+              </nav>
+              {/* Small floating add: import another file without
+                  covering the drawing. */}
+              {!busy && (
+                <button type="button" aria-haspopup="menu" aria-expanded={importMenuOpen}
+                  aria-label={t3(L("إضافة ملف آخر", "Ajouter un autre fichier", "Add another file"))}
+                  onClick={() => setImportMenuOpen((v) => !v)}
+                  className="absolute end-4 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)] shadow-[var(--shadow-pop)] ring-1 ring-white/30 active:scale-95"
+                  style={{ bottom: "calc(env(safe-area-inset-bottom) + 132px)" }}
+                  onPointerDown={(e) => e.stopPropagation()}>
+                  <Plus size={26} strokeWidth={2.6} aria-hidden />
+                </button>
+              )}
               {leftPanelOpen && (
               <LeftWorkspacePanel
                 open={leftPanelOpen}
@@ -4404,7 +4494,11 @@ ${all.join(", ")}`,
                   tool={moveEntityMode
                     ? t3(L("نقل عنصر", "Déplacer entité", "Move entity"))
                     : surveyTool ? surveyToolLabel(surveyTool)
-                    : insertKind ?? drawKind ?? (measureMode !== "none" ? measureMode : panel ?? t3(L("تحديد/تحريك العرض", "Sélection/vue", "Select/pan")))}
+                    : insertKind ?? drawKind ?? (measureMode !== "none" ? measureMode : panel ?? (navMode === "pan"
+                      ? t3(L("تحريك العرض", "Déplacer la vue", "Pan"))
+                      : navMode === "zoom"
+                        ? t3(L("تكبير بالنقر", "Zoom au toucher", "Zoom"))
+                        : t3(L("تحديد", "Sélection", "Select"))))}
                   document={`${space} · ${visibleCount}/${drawing.totalEntities}`}
                   progressPct={parsePct}
                   busy={busy}
@@ -5082,19 +5176,44 @@ ${all.join(", ")}`,
           </>
         )}
       </div>
+      {importMenuOpen && !busy && (
+        <>
+          <button type="button" aria-label={t("إلغاء")}
+            onClick={() => setImportMenuOpen(false)}
+            className="fixed inset-0 z-30 cursor-default bg-black/35" />
+          <div role="menu" aria-label={t3(L("إضافة ملف", "Ajouter un fichier", "Add file"))}
+            className="fixed end-4 z-40 w-60 overflow-hidden rounded-3xl bg-[#111] p-1.5 text-white shadow-2xl ring-1 ring-white/20"
+            style={{ bottom: drawing
+              ? "calc(env(safe-area-inset-bottom) + 192px)"
+              : "calc(env(safe-area-inset-bottom) + 96px)" }}>
+            {([
+              { ext: "DWG", icon: FolderOpen, label: L("استيراد DWG", "Importer DWG", "Import DWG"),
+                fn: () => dwgInputRef.current?.click() },
+              { ext: "DXF", icon: Shapes, label: L("استيراد DXF", "Importer DXF", "Import DXF"),
+                fn: () => dxfInputRef.current?.click() },
+              { ext: "PDF", icon: FileText, label: L("استيراد PDF", "Importer PDF", "Import PDF"),
+                fn: () => pdfInputRef.current?.click() },
+            ] as const).map(({ ext, icon: Icon, label, fn }) => (
+              <button key={ext} type="button" role="menuitem"
+                onClick={() => { setImportMenuOpen(false); fn(); }}
+                className="flex min-h-14 w-full items-center gap-3 rounded-2xl px-3 text-start font-black active:bg-white/10">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)]">
+                  <Icon size={20} aria-hidden />
+                </span>
+                <span className="flex-1">{t3(label)}</span>
+                <span className="num text-xs font-bold text-white/50">{ext}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       {!drawing && !busy && (
-        <label
-          htmlFor="topox-cad-file"
-          role="button"
-          tabIndex={0}
-          aria-label={t3(L("إضافة ملف DWG أو DXF", "Ajouter un fichier DWG ou DXF", "Add a DWG or DXF file"))}
-          onClick={() => log(t("فتح منتقي الملفات"))}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              fileRef.current?.click();
-            }
-          }}
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={importMenuOpen}
+          aria-label={t3(L("إضافة ملف DWG أو DXF أو PDF", "Ajouter un fichier DWG, DXF ou PDF", "Add a DWG, DXF or PDF file"))}
+          onClick={() => setImportMenuOpen((v) => !v)}
           className="fixed end-4 z-40 flex min-h-16 cursor-pointer items-center gap-3 rounded-full bg-[var(--navy)] py-2 pe-5 ps-2 text-[var(--on-navy)] shadow-[var(--shadow-pop)] ring-1 ring-white/25 transition active:scale-95"
           style={{ bottom: "calc(env(safe-area-inset-bottom) + 20px)" }}
         >
@@ -5105,9 +5224,9 @@ ${all.join(", ")}`,
             <span className="block text-base font-black">
               {t3(L("إضافة ملف", "Ajouter un fichier", "Add file"))}
             </span>
-            <span className="num block text-xs font-bold text-white/80">DWG · DXF</span>
+            <span className="num block text-xs font-bold text-white/80">DWG · DXF · PDF</span>
           </span>
-        </label>
+        </button>
       )}
       {promptReq && (
         <PromptDialog

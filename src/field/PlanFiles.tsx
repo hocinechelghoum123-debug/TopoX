@@ -66,10 +66,12 @@ function fitKml(features: GeoFeature[]): KmlView {
 }
 
 export function PlanFilesScreen({
-  state, initialLibraryId, onBack, onOpenProject,
+  state, initialLibraryId, initialFile, onInitialFileConsumed, onBack, onOpenProject,
 }: {
   state: State;
   initialLibraryId?: number;
+  initialFile?: File | null;
+  onInitialFileConsumed?: () => void;
   onBack: () => void;
   onOpenProject: (id: number) => void;
 }) {
@@ -201,6 +203,18 @@ export function PlanFilesScreen({
       )));
     }
   };
+
+  const initialFileOpenedRef = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: handed-over PDF opens once on mount
+  useEffect(() => {
+    if (initialFile && !initialFileOpenedRef.current) {
+      initialFileOpenedRef.current = true;
+      void openLocalFile(initialFile);
+      onInitialFileConsumed?.();
+    }
+    // A PDF handed over from the DWG workspace opens once, on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFile]);
 
   useEffect(() => {
     if (initialLibraryId) {
