@@ -416,13 +416,14 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
           <FieldSurveyScreen state={state} projectId={route.projectId} go={go} />
         )}
         {route.kind === "register" && (
-          <AccountScreen onBack={() => go({ kind: "home" })} />
+          <AccountScreen onBack={() => go({ kind: "settings" })} />
         )}
         {route.kind === "settings" && (
           <SettingsScreen
             state={state}
             onBack={() => go({ kind: "home" })}
             onSubscription={() => go({ kind: "subscription" })}
+            onRegister={() => go({ kind: "register" })}
             onChangeLang={onChangeLang}
           />
         )}

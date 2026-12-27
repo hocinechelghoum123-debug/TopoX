@@ -1,4 +1,4 @@
-// Registration page reached only from the Home «فتح حساب» card.
+// Registration page reached only from the Settings «فتح حساب» card.
 //
 // Honest by design: TOPOX has no account server yet, so this page
 // saves a local profile on this device only. It collects no

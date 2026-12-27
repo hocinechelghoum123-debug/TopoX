@@ -7,8 +7,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle, Bell, BellOff, CalendarClock, Check, ChevronDown,
-  Contrast, Crosshair, Download, ImagePlus, Lock, Moon, Printer, Sun,
-  SunMoon, Trash2, Upload,
+  Contrast, Crosshair, Crown, Download, ImagePlus, Lock, Moon, Printer, Sun,
+  SunMoon, Trash2, Upload, User, UserPlus,
 } from "lucide-react";
 import { api } from "../api";
 
@@ -28,6 +28,7 @@ import { prepareUpload } from "../shared/files";
 import { L, useTri } from "../field/tri";
 import { statusLabel } from "../Subscription";
 import { TopoxWordmark } from "../brand/Logo";
+import { loadLocalProfile } from "../account/localProfile";
 import { SettingsFooterArt, SurveyGlyph, type SurveyGlyphKind } from "../HomeArt";
 
 function Segmented<T extends string>({
@@ -130,11 +131,12 @@ interface SectionDef {
 }
 
 export function SettingsScreen({
-  state, onBack, onSubscription, onChangeLang,
+  state, onBack, onSubscription, onRegister, onChangeLang,
 }: {
   state: State;
   onBack: () => void;
   onSubscription: () => void;
+  onRegister: () => void;
   onChangeLang: (lang: Lang) => void;
 }) {
   const { t, lang } = useT();
@@ -218,6 +220,8 @@ export function SettingsScreen({
   const { coordDecimals, angleUnit, lastBackupAt } = state.settings;
   const sub = state.settings.subscription;
   const locked = proFeaturesLocked(sub);
+  const localProfile = loadLocalProfile();
+  const avatarInitial = localProfile?.name.trim().charAt(0).toUpperCase() ?? "";
 
   const doBackup = () => {
     downloadBackup(state, prefs);
@@ -771,23 +775,124 @@ export function SettingsScreen({
         onBack={onBack}
       />
       <div className="space-y-3.5">
-        {/* Trial card */}
-        <button
-          type="button"
-          onClick={onSubscription}
-          aria-label={`${t("الفترة التجريبية")} — ${trialSummary}`}
-          className="card-premium lift flex w-full items-center gap-3 rounded-[var(--radius-lg)] bg-[var(--accent)]/15 p-4 text-start ring-1 ring-[var(--accent)]/50 active:scale-[0.99] sm:p-5"
+        {/* Account card — Settings only, never Home or the DWG/CAD
+            workspace. Optional local profile until the account
+            backend exists; sync wording stays honest below. */}
+        <section
+          aria-label={t3(L("الحساب", "Compte", "Account"))}
+          className="relative overflow-hidden rounded-[var(--radius-lg)] bg-[linear-gradient(135deg,var(--navy),var(--navy-2))] p-4 text-[var(--on-navy)] shadow-[var(--shadow-pop)] ring-1 ring-[var(--accent)]/60 sm:p-5"
         >
-          <span className="h-12 w-12 shrink-0 overflow-hidden rounded-2xl">
-            <SurveyGlyph kind="subscription" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-lg font-bold leading-snug">{t("الفترة التجريبية")}</span>
-            <span className="block text-sm text-[var(--dim)]">
-              {sub.status === "trial" ? `${trialSummary} · ${statusLabel(sub, t)}` : trialSummary}
+          <svg aria-hidden viewBox="0 0 400 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full opacity-25">
+            <g fill="none" stroke="currentColor" strokeWidth="1.2">
+              <path d="M-20 130 C70 90 120 150 210 105 S350 45 430 80" />
+              <path d="M-20 105 C70 65 130 125 220 82 S355 22 430 55" />
+              <path d="M-20 80 C75 42 140 100 230 60 S360 2 430 32" />
+              <path d="M-20 155 C80 118 125 172 215 130 S350 70 430 105" />
+              <circle cx="330" cy="42" r="26" />
+              <circle cx="330" cy="42" r="44" />
+            </g>
+          </svg>
+          <div className="relative flex flex-wrap items-center gap-3.5">
+            <span
+              aria-hidden
+              className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-2xl font-black text-[var(--on-accent)] shadow-[var(--shadow-card)] ring-2 ring-white/40"
+            >
+              {localProfile ? avatarInitial : <User size={32} aria-hidden />}
             </span>
-          </span>
-        </button>
+            <span className="min-w-0 flex-1 basis-48">
+              <span className="block truncate text-lg font-bold leading-snug">
+                {localProfile
+                  ? localProfile.name
+                  : t3(L("حساب ضيف", "Compte invité", "Guest account"))}
+              </span>
+              {localProfile && (
+                <span className="block truncate text-sm text-[var(--on-navy)]/85" dir="ltr">
+                  {localProfile.email}
+                </span>
+              )}
+              <span className="mt-1 block text-sm leading-relaxed text-[var(--on-navy)]/90">
+                {t3(L(
+                  "احفظ مشاريعك ومزامنتها بين أجهزتك",
+                  "Enregistrez vos projets et synchronisez-les entre vos appareils",
+                  "Save your projects and sync them across your devices",
+                ))}
+              </span>
+              <span className="mt-1 block text-xs leading-relaxed text-[var(--on-navy)]/75">
+                {t3(L(
+                  "الحساب اختياري. حالياً ملف محلي على هذا الجهاز فقط؛ المزامنة تبدأ عند بناء خادم الحسابات.",
+                  "Le compte est facultatif. Pour l'instant, profil local sur cet appareil uniquement ; la synchronisation viendra avec le serveur de comptes.",
+                  "The account is optional. For now this is a local profile on this device only; sync starts when the account server is built.",
+                ))}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={onRegister}
+              className="flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] shadow-[var(--shadow-card)] transition active:scale-95"
+            >
+              <UserPlus size={19} aria-hidden />
+              {localProfile
+                ? t3(L("حسابي", "Mon compte", "My account"))
+                : t3(L("فتح حساب", "Créer un compte", "Create account"))}
+            </button>
+          </div>
+        </section>
+
+        {/* Subscription status, directly below the account card. */}
+        <section
+          aria-label={t3(L("حالة الاشتراك", "État de l'abonnement", "Subscription status"))}
+          className="card-premium rounded-[var(--radius-lg)] bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5"
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent)]/20 text-[var(--accent-ink)] ring-1 ring-[var(--accent)]/50">
+              <Crown size={24} aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1 basis-44">
+              <span className="block text-lg font-bold leading-snug">
+                {t3(L("حالة الاشتراك", "État de l'abonnement", "Subscription status"))}
+              </span>
+              <span className="block text-sm text-[var(--dim)]">
+                {sub.status === "trial" ? `${trialSummary} · ${statusLabel(sub, t)}` : trialSummary}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={onSubscription}
+              className="flex min-h-11 shrink-0 items-center rounded-full bg-[var(--navy)] px-4 font-bold text-[var(--on-navy)] transition active:scale-95"
+            >
+              {t3(L("إدارة الاشتراك", "Gérer l'abonnement", "Manage subscription"))}
+            </button>
+          </div>
+          <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-3">
+            <div className="rounded-2xl bg-[var(--surface-alt)] p-3 ring-1 ring-[var(--border)]">
+              <dt className="font-semibold text-[var(--dim)]">
+                {t3(L("التجربة المجانية", "Essai gratuit", "Free trial"))}
+              </dt>
+              <dd className="mt-0.5 font-bold">
+                {t3(L("7 أيام", "7 jours", "7 days"))}
+                {sub.status === "trial" && sub.daysLeft !== null
+                  ? ` · ${t(`${sub.daysLeft} ${sub.daysLeft === 1 ? "يوم متبقٍ" : "أيام متبقية"}`)}`
+                  : ""}
+              </dd>
+            </div>
+            <div className="rounded-2xl bg-[var(--surface-alt)] p-3 ring-1 ring-[var(--border)]">
+              <dt className="font-semibold text-[var(--dim)]">
+                {t3(L("الاشتراك الشهري", "Abonnement mensuel", "Monthly subscription"))}
+              </dt>
+              <dd className="num mt-0.5 font-bold">500 DA</dd>
+            </div>
+            <div className="rounded-2xl bg-[var(--surface-alt)] p-3 ring-1 ring-[var(--border)]">
+              <dt className="font-semibold text-[var(--dim)]">
+                {t3(L("تاريخ انتهاء الاشتراك", "Date d'expiration", "Expiry date"))}
+              </dt>
+              <dd className="mt-0.5 font-bold">
+                {sub.trialEndsAt
+                  ? formatDate(lang, sub.trialEndsAt)
+                  : t3(L("لا يوجد تاريخ انتهاء بعد", "Aucune date d'expiration pour l'instant", "No expiry date yet"))}
+              </dd>
+            </div>
+          </dl>
+        </section>
 
         {/* Daily reminders */}
         <Card>
