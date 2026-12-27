@@ -158,23 +158,23 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
     {
       title: t("حقيبة المساح"), desc: t("إحداثيات · منسوب · زاوية"),
       art: <SurveyorCaseArt label={t("حقيبة المساح")} />,
-      route: { kind: "calculators" }, accent: "#F5C400", tint: "bg-[#FFF8D6] dark:bg-[#173524]",
+      route: { kind: "calculators" }, accent: "#F5C400", tint: "bg-[var(--tint-yellow)]",
     },
     {
       title: t("المفكرة والمهام"), desc: t("ملاحظاتك ومهامك في مكان واحد"),
       art: <NotebookArt label={t("المفكرة والمهام")} />,
-      route: { kind: "notes" }, accent: "#0E7A4F", tint: "bg-[#EAF6EE] dark:bg-[#102B1E]",
+      route: { kind: "notes" }, accent: "#0E7A4F", tint: "bg-[var(--tint-green)]",
       badge: openTasks > 0 ? t(`${openTasks} ${openTasks === 1 ? "مهمة واحدة مفتوحة" : "مهمة مفتوحة"}`) : undefined,
     },
     {
       title: t("الكميات والمواد"), desc: t("حجوم · مساحات · ستاكات"),
       art: <QuantitiesArt label={t("الكميات والمواد")} />,
-      route: { kind: "quantities" }, accent: "#F5C400", tint: "bg-[#FFF8D6] dark:bg-[#173524]",
+      route: { kind: "quantities" }, accent: "#F5C400", tint: "bg-[var(--tint-yellow)]",
     },
     {
       title: t("الأجهزة والمعدات"), desc: t("المعايرة والسجل والتنبيهات"),
       art: <EquipmentArt label={t("الأجهزة والمعدات")} />,
-      route: { kind: "equipment" }, accent: "#0E7A4F", tint: "bg-[#EAF6EE] dark:bg-[#102B1E]",
+      route: { kind: "equipment" }, accent: "#0E7A4F", tint: "bg-[var(--tint-green)]",
       badge: overdue.length > 0
         ? t(`${overdue.length} معايرة متأخرة`)
         : dueSoon.length > 0 ? t(`${dueSoon.length} معايرة قريبة`) : undefined,
@@ -187,6 +187,12 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
           Rows stack/wrap on narrow phones so nothing is clipped or
           overlapped by the shell header. */}
       <header>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <TopoxWordmark size={34} />
+          <span className="whitespace-nowrap text-[13px] font-semibold text-[var(--dim)]">
+            {formatDate(lang, todayStr())} · {t("المدية")}
+          </span>
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <h1 className="min-w-0 flex-1 basis-44 text-2xl font-bold leading-snug text-[var(--text)] sm:text-3xl">
             {greeting}{lang !== "ar" && <span className="text-[var(--accent-ink)]">, {t("يا حسين")}</span>}
@@ -214,16 +220,10 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         <p className="mt-1 text-[15px] leading-relaxed text-[var(--dim)]">
           {t("مشاريعك ومخططاتك في مكان واحد")}
         </p>
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <TopoxWordmark size={38} />
-          <span className="whitespace-nowrap text-[13px] text-[var(--dim)]">
-            {formatDate(lang, todayStr())} · {t("المدية")}
-          </span>
-        </div>
         <div
           role="group"
           aria-label={t("لغة الواجهة")}
-          className="mt-4 flex w-full max-w-sm items-center gap-1 rounded-full bg-[var(--surface)] p-1 ring-1 ring-[var(--border)]"
+          className="mt-4 flex w-full max-w-xs items-center gap-1 rounded-full bg-[var(--surface)] p-1 shadow-sm ring-1 ring-[var(--border)]"
         >
           {([
             { code: "ar", label: "عربي" },
@@ -277,8 +277,9 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
             type="button"
             onClick={() => go(tool.route)}
             aria-label={tool.title}
-            className="card-premium lift overflow-hidden rounded-[var(--radius-lg)] bg-[var(--surface)] text-start ring-1 ring-[var(--border)] active:scale-[0.98]"
-            
+            className="card-premium lift overflow-hidden rounded-[var(--radius-lg)] bg-[var(--surface)] text-start active:scale-[0.98]"
+            style={{ boxShadow: `inset 0 3px 0 ${tool.accent}, var(--shadow-card)` }}
+
           >
             <span className={`block aspect-[200/118] w-full p-2 ${tool.tint}`}>
               {tool.art}
@@ -301,9 +302,9 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         type="button"
         onClick={() => go(locked ? { kind: "subscription", lockedNotice: true } : { kind: "dxf" })}
         aria-label={t("قراءة DXF / DWG")}
-        className="mt-3.5 flex w-full items-center gap-3 overflow-hidden lift rounded-[var(--radius-lg)] bg-[var(--navy)] p-3 text-start text-[var(--on-navy)] shadow-[var(--shadow-pop)] active:scale-[0.99] sm:p-4"
+        className="mt-3.5 flex w-full items-center gap-3 overflow-hidden lift rounded-[var(--radius-lg)] bg-[linear-gradient(135deg,var(--navy),var(--navy-2))] p-3 text-start text-[var(--on-navy)] shadow-[var(--shadow-pop)] ring-1 ring-[var(--accent)]/50 active:scale-[0.99] sm:p-4"
       >
-        <span className="block h-[76px] w-[118px] shrink-0 overflow-hidden rounded-2xl bg-[#EFF9F1] p-1 dark:bg-[#102B1E]">
+        <span className="block h-[76px] w-[118px] shrink-0 overflow-hidden rounded-2xl bg-[var(--tint-green)] p-1">
           <DxfPlanArt label={t("قراءة DXF / DWG")} />
         </span>
         <span className="min-w-0 flex-1">

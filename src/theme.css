@@ -26,12 +26,15 @@
    body text on white; --accent-ink is the readable dark-yellow for text. */
 :root {
   color-scheme: light dark;
-  --bg: #f1f5f1;
+  --bg: #eef3ee;
   --surface: #ffffff;
-  --surface-alt: #f6f9f6;
+  --surface-alt: #f4f8f4;
+  --tint-green: #e7f3ea;
+  --tint-yellow: #fff6cf;
+  --nav-active: #e2f0e6;
   --text: #10231a;
-  --dim: #4d6357;
-  --border: #dce7de;
+  --dim: #476052;
+  --border: #d7e4da;
   --navy: #0b5d3b;
   --navy-2: #0e7a4f;
   --accent: #f5c400;
@@ -58,12 +61,15 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="day"]) {
-    --bg: #07150e;
-    --surface: #0e2618;
-    --surface-alt: #0a1d12;
+    --bg: #081711;
+    --surface: #10241a;
+    --surface-alt: #0c1e14;
+    --tint-green: #173524;
+    --tint-yellow: #2c2a12;
+    --nav-active: #1b3d2a;
     --text: #eaf5ec;
-    --dim: #a7c4ae;
-    --border: #1e4030;
+    --dim: #b3cdb9;
+    --border: #244635;
     --navy: #062e1d;
     --navy-2: #0b4a2f;
     --accent: #ffd21f;
@@ -84,12 +90,15 @@
 /* Explicit Night theme (settings → العرض), whatever the system says. */
 :root[data-theme="night"] {
   color-scheme: dark;
-  --bg: #07150e;
-  --surface: #0e2618;
-  --surface-alt: #0a1d12;
+  --bg: #081711;
+  --surface: #10241a;
+  --surface-alt: #0c1e14;
+  --tint-green: #173524;
+  --tint-yellow: #2c2a12;
+  --nav-active: #1b3d2a;
   --text: #eaf5ec;
-  --dim: #a7c4ae;
-  --border: #1e4030;
+  --dim: #b3cdb9;
+  --border: #244635;
   --navy: #062e1d;
   --navy-2: #0b4a2f;
   --accent: #ffd21f;
@@ -117,6 +126,9 @@
   --bg: #ffffff;
   --surface: #ffffff;
   --surface-alt: #f2f2f2;
+  --tint-green: #dff5e6;
+  --tint-yellow: #fff3c4;
+  --nav-active: #dff5e6;
   --text: #000000;
   --dim: #1f2937;
   --border: #111827;
@@ -141,19 +153,6 @@
 :root[data-theme="sun"] select,
 :root[data-theme="sun"] textarea {
   border-width: 2px;
-}
-
-/* Sketch pop-up menu above the bottom bar: rises from the «رسم» tab. */
-@keyframes sketch-menu-pop {
-  from { opacity: 0; transform: translateY(10px) scale(0.98); }
-  to { opacity: 1; transform: none; }
-}
-.sketch-menu-pop {
-  animation: sketch-menu-pop 0.18s ease-out;
-  transform-origin: bottom center;
-}
-@media (prefers-reduced-motion: reduce) {
-  .sketch-menu-pop { animation: none; }
 }
 
 /* Indeterminate progress (DWG conversion / large DXF parsing). */
@@ -271,3 +270,13 @@ body {
 .eyebrow { display:flex; align-items:center; gap:.65rem; font-size:.78rem; font-weight:700; letter-spacing:.04em; color:var(--dim); text-transform:uppercase; }
 .eyebrow::after { content:""; height:1px; flex:1; background:var(--border); }
 :lang(ar) .eyebrow { letter-spacing:0; text-transform:none; font-size:.85rem; }
+
+/* UI polish pass (2026-12-27): calmer hierarchy, same identity. */
+h1, h2, h3 { text-wrap: balance; }
+p { text-wrap: pretty; }
+::placeholder { color: var(--dim); opacity: .75; }
+.card-premium { border: 1px solid var(--border); }
+.eyebrow::before { content:""; width:1.35rem; height:3px; border-radius:99px; background:var(--accent); flex:none; }
+@media (prefers-reduced-motion: no-preference) {
+  .card-premium, .lift { transition: transform .18s var(--ease-premium), box-shadow .2s ease, border-color .18s ease; }
+}

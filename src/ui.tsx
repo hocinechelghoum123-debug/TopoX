@@ -52,7 +52,7 @@ export function AddButton({ label, onClick }: { label: string; onClick: () => vo
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <section className={`card-premium rounded-[var(--radius-lg)] bg-[var(--surface)] p-4 ring-1 ring-[var(--border)] sm:p-5 ${className}`}>
+    <section className={`card-premium rounded-[var(--radius-lg)] bg-[var(--surface)] p-4 sm:p-5 ${className}`}>
       {children}
     </section>
   );
@@ -75,7 +75,7 @@ export function Field({
 }
 
 export const inputClass =
-  "w-full rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-base text-[var(--text)] outline-none hover:border-[var(--navy-2)]/50 focus:border-[var(--navy-2)] focus:bg-[var(--surface)] focus:ring-4 focus:ring-[var(--navy-2)]/15";
+  "w-full rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)] px-3.5 py-2.5 text-base text-[var(--text)] outline-none hover:border-[var(--navy-2)]/50 focus:border-[var(--navy-2)] focus:bg-[var(--surface)] focus:ring-4 focus:ring-[var(--navy-2)]/15";
 export const numInputClass = `${inputClass} num text-left`;
 
 export function PrimaryButton({

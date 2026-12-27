@@ -2533,7 +2533,8 @@ ${all.join(", ")}`,
           >
             <ChevronRight size={22} aria-hidden className="ltr:rotate-180" />
           </button>
-          <h1 className="min-w-0 flex-1 truncate text-xl font-bold leading-snug text-[var(--text)]">
+          <h1 className="flex min-w-0 flex-1 items-center gap-2.5 truncate text-xl font-bold leading-snug text-[var(--text)]">
+            <span aria-hidden className="h-8 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
             {t("قراءة DXF / DWG")}
           </h1>
         </header>
@@ -2720,7 +2721,7 @@ ${all.join(", ")}`,
         )}
 
         {crashLoopFile && !drawing && (
-          <p role="status" className="mx-4 mt-3 rounded-xl bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+          <p role="status" className="rounded-2xl bg-[var(--warning-bg)] px-4 py-3 text-sm font-semibold leading-relaxed text-[var(--warning)] ring-1 ring-[var(--accent)]/50">
             {t3(L(
               `توقّف فتح «${crashLoopFile.name}» في المرة السابقة (ذاكرة الهاتف)، لذا سيُفتح الآن بوضع آمن أخف: عناصر معروضة أقل، والملف الأصلي كما هو.`,
               `L'ouverture de « ${crashLoopFile.name} » s'est arrêtée la fois précédente (mémoire du téléphone) ; il s'ouvrira en mode sûr allégé : moins d'éléments affichés, fichier original intact.`,
@@ -2736,7 +2737,7 @@ ${all.join(", ")}`,
         {!drawing && (
           <Card className="!p-0 overflow-hidden">
             <div role="tablist" aria-label={t3(L("ملفات المخططات", "Fichiers de plans", "Drawing files"))}
-              className="flex bg-[#111] text-white">
+              className="flex bg-[var(--navy)] text-[var(--on-navy)]">
               {([
                 { key: "recent", label: L("حديثة", "Récents", "Recent") },
                 { key: "favorites", label: L("المفضلة", "Favoris", "Favorites") },
@@ -2744,13 +2745,13 @@ ${all.join(", ")}`,
               ] as const).map(({ key, label }) => (
                 <button key={key} type="button" role="tab" aria-selected={homeTab === key}
                   onClick={() => setHomeTab(key)}
-                  className={`flex-1 px-3 py-3 text-sm font-black active:scale-95 ${homeTab === key ? "bg-[var(--accent)] text-[var(--on-accent)]" : ""}`}>
+                  className={`min-h-12 flex-1 px-3 py-3 text-sm font-bold active:scale-95 ${homeTab === key ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--on-navy)]/75 hover:text-[var(--on-navy)]"}`}>
                   {t3(label)}
                 </button>
               ))}
               <label htmlFor="topox-cad-file" onClick={() => log(t("فتح منتقي الملفات"))}
                 aria-label={t3(L("رفع ملف", "Charger un fichier", "Upload file"))}
-                className="flex w-14 cursor-pointer items-center justify-center bg-[#0B5D3B] text-white active:scale-95">
+                className="flex w-14 cursor-pointer items-center justify-center bg-[var(--navy-2)] text-[var(--accent)] active:scale-95">
                 <Plus size={24} aria-hidden />
               </label>
             </div>
@@ -2776,8 +2777,8 @@ ${all.join(", ")}`,
                 const openRow = () => void reopenRecent(
                   row.entry ?? { name: row.name, size: row.size, at: row.at, libraryId: row.item?.id });
                 return (
-                  <li key={`${row.name}-${row.at}`} className="flex items-center gap-2 px-3 py-2.5">
-                    <FolderOpen size={22} aria-hidden className="shrink-0 text-[#0B5D3B]" />
+                  <li key={`${row.name}-${row.at}`} className="flex items-center gap-2.5 px-3.5 py-3">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--tint-green)] text-[var(--navy-2)]"><FolderOpen size={22} aria-hidden /></span>
                     <button type="button" onClick={openRow}
                       aria-label={`${t("فتح")} ${row.name}`}
                       className="min-w-0 flex-1 text-start active:scale-[0.99]">
@@ -2794,7 +2795,7 @@ ${all.join(", ")}`,
                         return next;
                       })}
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full ring-1 ring-[var(--border)] active:scale-95">
-                      <Star size={20} aria-hidden className={fav ? "fill-[#F5C400] text-[#b45309]" : "text-[var(--dim)]"} />
+                      <Star size={20} aria-hidden className={fav ? "fill-[var(--accent)] text-[var(--accent-ink)]" : "text-[var(--dim)]"} />
                     </button>
                     <button type="button"
                       onClick={openRow}
@@ -5094,7 +5095,7 @@ ${all.join(", ")}`,
               fileRef.current?.click();
             }
           }}
-          className="fixed end-4 z-40 flex min-h-16 cursor-pointer items-center gap-3 rounded-full bg-[#0B5D3B] py-2 pe-5 ps-2 text-white shadow-[0_12px_32px_rgba(11,93,59,0.38)] ring-1 ring-white/25 transition active:scale-95"
+          className="fixed end-4 z-40 flex min-h-16 cursor-pointer items-center gap-3 rounded-full bg-[var(--navy)] py-2 pe-5 ps-2 text-[var(--on-navy)] shadow-[var(--shadow-pop)] ring-1 ring-white/25 transition active:scale-95"
           style={{ bottom: "calc(env(safe-area-inset-bottom) + 20px)" }}
         >
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)]">

@@ -455,12 +455,13 @@ function BottomNav({ tab, go }: { tab: string; go: (r: Route) => void }) {
       aria-current={active ? "page" : undefined}
       className={`flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-0 py-1.5 text-[10.5px] font-semibold transition active:scale-95 sm:text-[11px] ${
         active
-          ? "bg-[var(--success)]/12 text-[var(--success)]"
+          ? "bg-[var(--nav-active)] font-bold text-[var(--text)]"
           : "text-[var(--dim)] hover:bg-[var(--surface-alt)] hover:text-[var(--text)]"
       }`}
     >
-      <span className={`flex h-8 w-10 items-center justify-center rounded-full ${active ? "bg-[var(--success)]/16" : ""}`}>
+      <span className="relative flex h-8 w-10 items-center justify-center">
         {icon}
+        {active && <span aria-hidden className="absolute -bottom-0.5 h-1 w-5 rounded-full bg-[var(--accent)]" />}
       </span>
       <span dir={key === "dxf" ? "ltr" : undefined} className="max-w-full truncate whitespace-nowrap leading-tight">
         {short[key]}
@@ -470,7 +471,7 @@ function BottomNav({ tab, go }: { tab: string; go: (r: Route) => void }) {
   return (
     <nav
       aria-label={t("التنقل الرئيسي")}
-      className="no-print fixed inset-x-2 bottom-safe-offset-3 z-30 mx-auto max-w-3xl rounded-[22px] bg-[var(--surface)]/94 p-1.5 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] backdrop-blur-xl sm:inset-x-3 lg:max-w-2xl"
+      className="no-print fixed inset-x-2 bottom-safe-offset-3 z-30 mx-auto max-w-3xl rounded-[24px] bg-[var(--surface)]/95 p-1.5 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] backdrop-blur-xl sm:inset-x-3 lg:max-w-2xl"
     >
       <div className="flex items-stretch gap-0.5">
         {item("home", t("المشاريع"), <FolderOpen size={22} aria-hidden />, { kind: "home" })}
