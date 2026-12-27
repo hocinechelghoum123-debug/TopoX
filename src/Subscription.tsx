@@ -14,6 +14,7 @@ import { useT } from "./i18n";
 import { fmtDA, formatDate, proFeaturesLocked, type State, type Subscription } from "./lib";
 import { Card, ErrorText, PrimaryButton, ScreenHeader } from "./ui";
 import { SubscriptionArt, SurveyGlyph } from "./HomeArt";
+import { PaymentPanel } from "./payment/PaymentPanel";
 
 export { PreviewBar, SubscriptionBanner, statusLabel } from "./shared/SubscriptionBits";
 
@@ -368,6 +369,10 @@ export function SubscriptionScreen({
             </p>
           )}
         </Card>
+
+        {/* BaridiMob/CCP manual payment + owner admin settings.
+            Admin fields show only in owner mode (preview off). */}
+        <PaymentPanel ownerMode={!sub.previewMode} />
 
         {/* Preview mode */}
         <Card>
