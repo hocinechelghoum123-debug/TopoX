@@ -20,37 +20,37 @@
   --text-3xl--line-height: 44px;
 }
 
-/* Total-station palette: clean white surfaces, deep instrument green
-   (--navy / --navy-2 keep their historical names), survey yellow accent.
-   Yellow is for highlights/badges/key buttons with dark text — never
-   body text on white; --accent-ink is the readable dark-yellow for text. */
+/* Professional CAD Dark identity (2026-12-27 competitor study):
+   near-black green engineering surfaces, deep instrument green primary,
+   survey yellow only for active/key actions. Day and Sun themes remain
+   explicit choices in Settings; Auto follows this dark identity. */
 :root {
-  color-scheme: light dark;
-  --bg: #eef3ee;
-  --surface: #ffffff;
-  --surface-alt: #f4f8f4;
-  --tint-green: #e7f3ea;
-  --tint-yellow: #fff6cf;
-  --nav-active: #e2f0e6;
-  --text: #10231a;
-  --dim: #476052;
-  --border: #d7e4da;
+  color-scheme: dark;
+  --bg: #06120c;
+  --surface: #0d2016;
+  --surface-alt: #122a1d;
+  --tint-green: #173524;
+  --tint-yellow: #2c2a12;
+  --nav-active: #1b3d2a;
+  --text: #f2f8f3;
+  --dim: #b9d2c0;
+  --border: #28503a;
   --navy: #0b5d3b;
-  --navy-2: #0e7a4f;
-  --accent: #f5c400;
-  --accent-ink: #7c6200;
-  --on-accent: #1a2b12;
+  --navy-2: #12805a;
+  --accent: #ffd21f;
+  --accent-ink: #ffd21f;
+  --on-accent: #16240f;
   --on-navy: #ffffff;
-  --success: #15803d;
-  --danger: #dc2626;
-  --danger-bg: #fef2f2;
-  --warning: #92600a;
-  --warning-bg: #fdf6e0;
-  --success-bg: #e7f4ec;
-  --radius: 16px;
-  --radius-lg: 20px;
-  --shadow-card: 0 1px 2px rgba(16,35,26,.04), 0 8px 24px -16px rgba(16,35,26,.18);
-  --shadow-pop: 0 20px 48px -20px rgba(16,35,26,.35);
+  --success: #4ade80;
+  --danger: #f87171;
+  --danger-bg: #2a1414;
+  --warning: #fbbf24;
+  --warning-bg: #2a2110;
+  --success-bg: #123524;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --shadow-card: 0 1px 2px rgba(0,0,0,.4), 0 14px 34px -18px rgba(0,0,0,.7);
+  --shadow-pop: 0 22px 52px -20px rgba(0,0,0,.75);
   --ease-premium: cubic-bezier(.22,.9,.28,1);
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-alt);
@@ -60,7 +60,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="day"]) {
+  :root:not([data-theme="day"]):not([data-theme="sun"]) {
     --bg: #081711;
     --surface: #10241a;
     --surface-alt: #0c1e14;
@@ -116,6 +116,15 @@
 }
 :root[data-theme="day"] {
   color-scheme: light;
+  --bg: #eef3ee; --surface: #ffffff; --surface-alt: #f4f8f4;
+  --tint-green: #e7f3ea; --tint-yellow: #fff6cf; --nav-active: #e2f0e6;
+  --text: #10231a; --dim: #3f5749; --border: #c9dccd;
+  --navy: #0b5d3b; --navy-2: #0e7a4f; --accent: #f5c400;
+  --accent-ink: #6d5600; --on-accent: #1a2b12; --on-navy: #ffffff;
+  --success: #15803d; --danger: #b91c1c; --danger-bg: #fef2f2;
+  --warning: #7c5206; --warning-bg: #fdf6e0; --success-bg: #e7f4ec;
+  --shadow-card: 0 1px 2px rgba(16,35,26,.05), 0 10px 26px -16px rgba(16,35,26,.2);
+  --shadow-pop: 0 20px 48px -20px rgba(16,35,26,.35);
 }
 
 /* Sun mode: maximum-contrast outdoor theme for bright field light.
@@ -279,4 +288,11 @@ p { text-wrap: pretty; }
 .eyebrow::before { content:""; width:1.35rem; height:3px; border-radius:99px; background:var(--accent); flex:none; }
 @media (prefers-reduced-motion: no-preference) {
   .card-premium, .lift { transition: transform .18s var(--ease-premium), box-shadow .2s ease, border-color .18s ease; }
+}
+
+/* CAD workspace chrome: precise, high-contrast, consistent. */
+.card-premium { border-radius: var(--radius-lg); }
+nav[aria-label] { backdrop-filter: none; }
+@media (min-width: 1024px) {
+  .card-premium { border-radius: 14px; }
 }
