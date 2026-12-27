@@ -1,6 +1,6 @@
 // Split from App.tsx (P0 modularisation) — behaviour unchanged.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, Bell, CircleHelp, Crown, Lock, Plus, Satellite, Settings as SettingsIcon, Upload, X } from "lucide-react";
+import { AlertTriangle, Bell, CircleHelp, Crown, Lock, Plus, Satellite, Settings as SettingsIcon, Upload, UserPlus, X } from "lucide-react";
 import { DxfPlanArt, EquipmentArt, NotebookArt, QuantitiesArt, SurveyGlyph, SurveyorCaseArt, type SurveyGlyphKind } from "../HomeArt";
 import { useT, type Lang } from "../i18n";
 import { daysUntil, formatDate, mergePrefs, proFeaturesLocked, todayStr, type Project, type State } from "../lib";
@@ -11,6 +11,7 @@ import type { Route } from "../shared/route";
 import { OnlineBadge } from "../shared/offline";
 import { TopoxWordmark } from "../brand/Logo";
 import { L, useTri } from "../field/tri";
+import { loadLocalProfile } from "../account/localProfile";
 
 function TrialBadge({ state, onOpen }: { state: State; onOpen: () => void }) {
   const { t } = useT();
@@ -138,6 +139,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
     return d !== null && d >= 0 && d <= 30;
   });
   const latestProject = state.projects[0];
+  const localProfile = loadLocalProfile();
   const sub = state.settings.subscription;
   const locked = proFeaturesLocked(sub);
   const realProjects = state.projects.filter((p) => !p.isExample).length;
@@ -364,6 +366,41 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
           <span className="mt-0.5 block text-sm leading-relaxed text-[var(--dim)]">
             {t("زبائنك ومشاريعهم في مكان واحد")}
           </span>
+        </span>
+      </button>
+
+      {/* Open account: Home only, never inside the DWG/CAD workspace.
+          Registration is a local profile until the account backend
+          exists; the page itself says so plainly. */}
+      <button
+        type="button"
+        onClick={() => go({ kind: "register" })}
+        aria-label={t3(L("فتح حساب", "Créer un compte", "Create account"))}
+        className="mt-3.5 flex w-full items-center gap-3.5 overflow-hidden lift rounded-[var(--radius-lg)] bg-[linear-gradient(135deg,var(--navy),var(--navy-2))] p-3.5 text-start text-[var(--on-navy)] shadow-[var(--shadow-pop)] ring-1 ring-[var(--accent)]/60 active:scale-[0.99] sm:p-4"
+      >
+        <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[20px] bg-[var(--accent)] text-[var(--on-accent)] shadow-[var(--shadow-card)]">
+          <UserPlus size={30} aria-hidden />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-base font-bold leading-snug">
+            {t3(L("فتح حساب", "Créer un compte", "Create account"))}
+          </span>
+          <span className="mt-0.5 block text-sm leading-relaxed text-[var(--on-navy)]/85">
+            {localProfile
+              ? t3(L(
+                "ملفك المحلي محفوظ على هذا الجهاز",
+                "Votre profil local est enregistré sur cet appareil",
+                "Your local profile is saved on this device",
+              ))
+              : t3(L(
+                "احفظ ملفك على الجهاز استعداداً لحساب TOPOX القادم",
+                "Enregistrez votre profil sur l'appareil pour le futur compte TOPOX",
+                "Save your profile on this device for the coming TOPOX account",
+              ))}
+          </span>
+        </span>
+        <span aria-hidden className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-[var(--accent)]">
+          <Plus size={24} aria-hidden />
         </span>
       </button>
 

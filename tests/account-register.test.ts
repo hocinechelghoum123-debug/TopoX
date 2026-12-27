@@ -1,0 +1,83 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import {
+  LOCAL_PROFILE_KEY,
+  deleteLocalProfile,
+  loadLocalProfile,
+  parseLocalProfile,
+  saveLocalProfile,
+  validateLocalProfile,
+  type KeyValueStorage,
+} from "../src/account/localProfile";
+import { routeFromHash, routeToHash } from "../src/shared/route";
+
+const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+
+function memoryStorage(): KeyValueStorage & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => { data.set(key, value); },
+    removeItem: (key) => { data.delete(key); },
+  };
+}
+
+describe("local registration profile", () => {
+  test("validates name, email and optional phone", () => {
+    expect(validateLocalProfile({ name: "A", email: "a@b.dz" })).toBe("name");
+    expect(validateLocalProfile({ name: "Hocine", email: "not-an-email" })).toBe("email");
+    expect(validateLocalProfile({ name: "Hocine", email: "a@b.dz", phone: "abc" })).toBe("phone");
+    expect(validateLocalProfile({ name: "Hocine", email: "a@b.dz" })).toBeNull();
+    expect(validateLocalProfile({ name: "Hocine", email: "a@b.dz", phone: "+213 555 00 00 00" })).toBeNull();
+  });
+
+  test("saves, reloads, updates and deletes on-device only", () => {
+    const storage = memoryStorage();
+    const saved = saveLocalProfile(
+      { name: "  Hocine  ", email: "Hocine@Example.DZ", company: "TOPOX" },
+      storage,
+    );
+    expect(saved.name).toBe("Hocine");
+    expect(saved.email).toBe("hocine@example.dz");
+    expect(saved.accountInterest).toBe(true);
+    expect(storage.data.has(LOCAL_PROFILE_KEY)).toBe(true);
+    expect(loadLocalProfile(storage)?.company).toBe("TOPOX");
+
+    const updated = saveLocalProfile(
+      { name: "Hocine", email: "hocine@example.dz", phone: "0555000000" },
+      storage,
+    );
+    expect(updated.createdAt).toBe(saved.createdAt);
+    expect(loadLocalProfile(storage)?.phone).toBe("0555000000");
+
+    deleteLocalProfile(storage);
+    expect(loadLocalProfile(storage)).toBeNull();
+  });
+
+  test("corrupt stored data is ignored, never trusted", () => {
+    expect(parseLocalProfile("not json")).toBeNull();
+    expect(parseLocalProfile(JSON.stringify({ name: "X", email: "bad" }))).toBeNull();
+    expect(parseLocalProfile(null)).toBeNull();
+  });
+
+  test("registration route round-trips through the hash", () => {
+    expect(routeToHash({ kind: "register" })).toBe("#/register");
+    expect(routeFromHash("#/register")).toEqual({ kind: "register" });
+  });
+
+  test("card is Home-only and registration collects no password or network call", () => {
+    const home = read("src/home/Home.tsx");
+    const account = read("src/account/Account.tsx");
+    const dxf = read("src/dxf/DxfScreen.tsx");
+    expect(home).toContain('L("فتح حساب", "Créer un compte", "Create account")');
+    expect(home).toContain("UserPlus");
+    expect(home).toContain('go({ kind: "register" })');
+    expect(dxf).not.toContain("فتح حساب");
+    expect(dxf).not.toContain("register");
+    expect(account).not.toContain('type="password"');
+    expect(account).not.toContain("fetch(");
+    expect(account).toContain("لا يوجد خادم حسابات بعد");
+    expect(account).toContain("لم يُنشأ حساب سحابي بعد");
+  });
+});

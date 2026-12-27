@@ -15,6 +15,7 @@ export type Route =
   | { kind: "report"; id: number }
   | { kind: "search" }
   | { kind: "settings" }
+  | { kind: "register" }
   | { kind: "subscription"; lockedNotice?: boolean }
   | { kind: "dxf" }
   | { kind: "clients" }
@@ -38,7 +39,7 @@ const CALC_TYPES = new Set<string>([
 
 const SIMPLE_KINDS = new Set([
   "home", "projects", "calculators", "notes", "quantities", "equipment",
-  "library", "reports", "search", "settings", "dxf",
+  "library", "reports", "search", "settings", "register", "dxf",
   "clients", "minicad", "learn", "converter",
 ]);
 

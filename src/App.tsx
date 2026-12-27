@@ -73,6 +73,8 @@ const SubscriptionScreen = lazy(() =>
   import("./Subscription").then((m) => ({ default: m.SubscriptionScreen })));
 const FieldSurveyScreen = lazy(() =>
   import("./field/FieldSurvey").then((m) => ({ default: m.FieldSurveyScreen })));
+const AccountScreen = lazy(() =>
+  import("./account/Account").then((m) => ({ default: m.AccountScreen })));
 
 function ScreenFallback() {
   const { t } = useT();
@@ -412,6 +414,9 @@ function AppShell({ state, onChangeLang, cachedAt }: { state: State; onChangeLan
         )}
         {route.kind === "field" && (
           <FieldSurveyScreen state={state} projectId={route.projectId} go={go} />
+        )}
+        {route.kind === "register" && (
+          <AccountScreen onBack={() => go({ kind: "home" })} />
         )}
         {route.kind === "settings" && (
           <SettingsScreen
