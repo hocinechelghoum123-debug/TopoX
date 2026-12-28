@@ -9,6 +9,7 @@ import {
   Calculator, Check, ChevronDown, CloudOff, FileDown, FolderKanban,
   Layers, MessageCircle, PenTool, Route, Signal, WifiOff,
 } from "lucide-react";
+import { RippleCta } from "../animata/RippleCta";
 import { TopoxLogo } from "../brand/Logo";
 import type { Lang } from "../i18n";
 
@@ -684,14 +685,8 @@ function ShowcaseArt({ index }: { index: number }) {
 }
 
 function CtaButton({ children, href = "/" }: { children: ReactNode; href?: string }) {
-  return (
-    <a
-      href={href}
-      className="inline-flex min-h-12 items-center justify-center rounded-full bg-[#f5c400] px-7 py-3 text-[16px] font-extrabold text-[#1a2b12] shadow-[0_10px_26px_rgba(245,196,0,0.45)] transition hover:brightness-105 active:scale-[0.98]"
-    >
-      {children}
-    </a>
-  );
+  // Animata Ripple Button (MIT), adapted in src/animata — landing only.
+  return <RippleCta href={href}>{children}</RippleCta>;
 }
 
 export function Landing() {

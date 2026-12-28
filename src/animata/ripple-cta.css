@@ -1,0 +1,31 @@
+/* Ripple Button styles — adapted from Animata (MIT, see
+   LICENSE-animata.txt). Deep TOPOX green ripple; class names
+   prefixed so nothing collides with the CAD workspace. */
+@layer components {
+  .topox-ripple {
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+    background-color: #0b5d3b;
+    z-index: 1;
+    opacity: 0;
+    transition: transform 50ms linear;
+  }
+  .topox-ripple-enter {
+    animation: topox-ripple-enter 250ms ease-out forwards;
+  }
+  .topox-ripple-leave {
+    animation: topox-ripple-leave 250ms ease-out forwards;
+  }
+  @keyframes topox-ripple-enter {
+    from { transform: scale(0); opacity: 1; }
+    to { transform: scale(1); opacity: 1; }
+  }
+  @keyframes topox-ripple-leave {
+    from { transform: scale(1); opacity: 1; }
+    to { transform: scale(0); opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .topox-ripple { display: none; }
+  }
+}
