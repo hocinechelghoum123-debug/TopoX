@@ -1,7 +1,7 @@
 // Split from App.tsx (P0 modularisation) — behaviour unchanged.
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Copy, Download, FileSpreadsheet, History, ImagePlus, MapPin, Paperclip, Pencil, Plus, Satellite, Users } from "lucide-react";
+import { Download, FileSpreadsheet, History, ImagePlus, MapPin, Paperclip, Pencil, Plus, Satellite, Users } from "lucide-react";
 import { api } from "../api";
 import { useT } from "../i18n";
 import { STATUS_LABELS, downloadText, fmt, formatDate, formatDateTime, mergePrefs, parseNum, pointsCsv, todayStr, type Client, type Note, type Project, type State } from "../lib";
@@ -21,6 +21,7 @@ import {
   deadlineLabel,
 } from "./ProjectPanels";
 import { effectiveProgress } from "./projectLogic";
+import { PointsTable } from "../reui/PointsTable";
 
 const EVENT_LABELS: Record<string, string> = {
   created: "أُنشئ المشروع",
@@ -489,17 +490,18 @@ export function ProjectDetail({ state, id, go }: { state: State; id: number; go:
           {points.length === 0 ? (
             <p className="text-sm text-[var(--dim)]">{t("لا نقاط بعد. أضف أول نقطة من النموذج أسفله، ثم صدّرها CSV إلى Covadis أو AutoCAD.")}</p>
           ) : (
-            <ul className="divide-y divide-[var(--border)]">
-              {points.map((p) => {
-                const coordText = prefs.coordOrder === "EN"
-                  ? `E ${fmt(p.e, dec)} • N ${fmt(p.n, dec)}`
-                  : `N ${fmt(p.n, dec)} • E ${fmt(p.e, dec)}`;
-                const copyPoint = async () => {
-                  const text = prefs.copyTemplate
-                    .replaceAll("{name}", p.name)
-                    .replaceAll("{E}", fmt(p.e, dec))
-                    .replaceAll("{N}", fmt(p.n, dec))
-                    .replaceAll("{Z}", p.z !== null ? fmt(p.z, dec) : "");
+            <PointsTable
+              points={points}
+              dec={dec}
+              coordOrder={prefs.coordOrder}
+              copiedId={copiedId}
+              onCopy={(p) => {
+                const text = prefs.copyTemplate
+                  .replaceAll("{name}", p.name)
+                  .replaceAll("{E}", fmt(p.e, dec))
+                  .replaceAll("{N}", fmt(p.n, dec))
+                  .replaceAll("{Z}", p.z !== null ? fmt(p.z, dec) : "");
+                void (async () => {
                   try {
                     await navigator.clipboard.writeText(text);
                   } catch {
@@ -512,33 +514,11 @@ export function ProjectDetail({ state, id, go }: { state: State; id: number; go:
                   }
                   setCopiedId(p.id);
                   window.setTimeout(() => setCopiedId(null), 2000);
-                };
-                return (
-                  <li key={p.id} className="flex items-center gap-2 py-2.5">
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      <PointSymbol symbol={prefs.pointSymbol} size={prefs.pointSize} />
-                      <span className="num font-bold">{p.name}</span>
-                      {p.code && <span className="num rounded-full bg-[var(--surface-alt)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)] ring-1 ring-[var(--border)]">{p.code}</span>}
-                    </span>
-                    <span className="num min-w-0 flex-1 text-sm">
-                      {coordText}
-                      {p.z !== null && <> • Z {fmt(p.z, dec)}</>}
-                      {p.description ? <span className="block truncate font-sans text-[var(--dim)]">{p.description}</span> : null}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={t(`نسخ النقطة ${p.name}`)}
-                      onClick={() => void copyPoint()}
-                      className="flex h-11 shrink-0 items-center gap-1 rounded-full px-3 font-semibold text-[var(--accent-ink)] ring-1 ring-[var(--accent)]/50 active:scale-95"
-                    >
-                      <Copy size={16} aria-hidden />
-                      {copiedId === p.id ? t("تم النسخ") : t("نسخ")}
-                    </button>
-                    <DeleteButton small label={t(`حذف النقطة ${p.name}`)} onDelete={() => deletePoint.mutate(p.id)} />
-                  </li>
-                );
-              })}
-            </ul>
+                })();
+              }}
+              onDelete={(p) => deletePoint.mutate(p.id)}
+              symbol={<PointSymbol symbol={prefs.pointSymbol} size={prefs.pointSize} />}
+            />
           )}
           <form
             className="mt-4 border-t border-[var(--border)] pt-4"
