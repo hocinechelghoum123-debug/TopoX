@@ -1,7 +1,7 @@
 // TOPOX marketing landing page (/landing). Arabic RTL primary, with a
 // FR/EN toggle. Self-contained copy (no app dictionary) so marketing
 // text never leaks into the product UI strings. App visuals are
-// original CSS/SVG mockups; the field gallery uses real total-station
+// original CSS/SVG mockups; the solution card and field gallery use real total-station
 // photographs by HR Surveyors / Cvstr via Wikimedia Commons under
 // CC BY 4.0 (credited in place, embedded as data URIs in ./photos so
 // the repo stays text-only; they ride in this lazy landing chunk).
@@ -988,21 +988,38 @@ export function Landing() {
               ))}
             </ul>
           </div>
-          {/* Original total-station illustration */}
-          <svg viewBox="0 0 320 240" className="mx-auto w-full max-w-[320px]" role="img" aria-label="TOPOX">
-            <circle cx="160" cy="105" r="88" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="2" />
-            <circle cx="160" cy="105" r="62" fill="none" stroke="rgba(245,196,0,0.35)" strokeWidth="2" strokeDasharray="6 6" />
-            <path d="M40 210 L160 118 L280 210" fill="none" stroke="#f5c400" strokeWidth="3" strokeLinecap="round" />
-            <path d="M160 118 L160 214" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" />
-            <rect x="122" y="58" width="76" height="58" rx="12" fill="#ffffff" />
-            <rect x="122" y="58" width="76" height="16" rx="8" fill="#f5c400" />
-            <circle cx="160" cy="94" r="15" fill="#0b5d3b" />
-            <circle cx="160" cy="94" r="7" fill="#f5c400" />
-            <rect x="186" y="84" width="26" height="18" rx="5" fill="#0e7a4f" />
-            <path d="M212 93 L292 60" stroke="#f5c400" strokeWidth="2.5" strokeDasharray="7 6" strokeLinecap="round" />
-            <circle cx="292" cy="60" r="6" fill="#f5c400" stroke="#ffffff" strokeWidth="2.5" />
-            <path d="M24 222 H296" stroke="rgba(255,255,255,0.35)" strokeWidth="3" strokeLinecap="round" />
-          </svg>
+          {/* Real total station at work (same photo as the field
+              gallery's first card), cropped to the illustration's
+              original 320×240 footprint. HR Surveyors / Cvstr,
+              Wikimedia Commons, CC BY 4.0 — credited in place. */}
+          <figure className="mx-auto w-full max-w-[320px]">
+            <img
+              src={TOTAL_STATION_ACTIVE}
+              alt={copy.photos[0]?.alt ?? ""}
+              loading="lazy"
+              className="aspect-[4/3] w-full rounded-[24px] object-cover object-[center_55%] shadow-[0_16px_38px_rgba(0,0,0,0.35)] ring-1 ring-white/25"
+            />
+            <figcaption className="mt-2.5 text-center text-[12px] font-semibold text-white/60">
+              HR Surveyors / Cvstr ·{" "}
+              <a
+                href="https://commons.wikimedia.org/wiki/File:Active_total_station_on_a_construction_site.jpg"
+                target="_blank"
+                rel="noreferrer"
+                className="underline decoration-[#f5c400]/60 underline-offset-2 hover:text-white"
+              >
+                {copy.photoSource}
+              </a>
+              {" · "}
+              <a
+                href={PHOTO_LICENSE}
+                target="_blank"
+                rel="noreferrer"
+                className="underline decoration-[#f5c400]/60 underline-offset-2 hover:text-white"
+              >
+                CC BY 4.0
+              </a>
+            </figcaption>
+          </figure>
         </div>
       </section>
 
