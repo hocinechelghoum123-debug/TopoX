@@ -1,8 +1,11 @@
 // TOPOX marketing landing page (/landing). Arabic RTL primary, with a
 // FR/EN toggle. Self-contained copy (no app dictionary) so marketing
-// text never leaks into the product UI strings. All visuals are
-// original CSS/SVG mockups — no screenshots, no stock assets, and no
-// invented testimonials or usage numbers.
+// text never leaks into the product UI strings. App visuals are
+// original CSS/SVG mockups; the field gallery uses real total-station
+// photographs by HR Surveyors / Cvstr via Wikimedia Commons under
+// CC BY 4.0 (credited in place, embedded as data URIs in ./photos so
+// the repo stays text-only; they ride in this lazy landing chunk).
+// No invented testimonials or usage numbers.
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
@@ -12,6 +15,11 @@ import {
 import { RippleCta } from "../animata/RippleCta";
 import { TopoxLogo } from "../brand/Logo";
 import type { Lang } from "../i18n";
+import {
+  TOTAL_STATION_ACTIVE,
+  TOTAL_STATION_HERO,
+  TOTAL_STATION_SETOUT_SUNSET,
+} from "./photos";
 
 type Copy = {
   dir: "rtl" | "ltr";
@@ -38,6 +46,13 @@ type Copy = {
   features: { title: string; body: string }[];
   showcaseTitle: string;
   showcase: { title: string; body: string }[];
+  fieldKicker: string;
+  fieldTitle: string;
+  fieldBody: string;
+  photos: { title: string; body: string; alt: string }[];
+  photoCredit: string;
+  photoSource: string;
+  photoChanges: string;
   howKicker: string;
   howTitle: string;
   steps: { title: string; body: string }[];
@@ -150,6 +165,30 @@ const COPY: Record<Lang, Copy> = {
       { title: "تسوية مضلع", body: "جدول الإغلاق والتصحيح ورسم المضلع في شاشة واحدة." },
       { title: "تقرير جاهز", body: "نتيجة حسابك في صفحة A4 نظيفة بهوية TOPOX ومكتبك." },
     ],
+    fieldKicker: "من الميدان",
+    fieldTitle: "المحطة الشاملة كما تعرفها",
+    fieldBody:
+      "صور حقيقية من مواقع العمل: الجهاز على الحامل، والغرس عند الغروب، وقطع سكنية تُقاس قبل البناء. TOPOX يرافقك من أول نقطة إلى التقرير.",
+    photos: [
+      {
+        title: "المحطة تعمل",
+        body: "ضوء التوجيه الأخضر ظاهر في موقع مُهيّأ للبناء.",
+        alt: "محطة شاملة حقيقية على حامل ثلاثي وضوء توجيه أخضر في موقع بناء",
+      },
+      {
+        title: "الغرس عند الغروب",
+        body: "تحديد مواقع الأساسات والتسليح قبل صبّ الخرسانة.",
+        alt: "محطة شاملة على حامل أصفر بجانب تسليح الأساسات عند الغروب",
+      },
+      {
+        title: "قطع تُقاس قبل البناء",
+        body: "المحطة تطل على تجزئة سكنية جديدة وأعمال ترابية.",
+        alt: "محطة شاملة على حامل أصفر تطل على تجزئة سكنية وأعمال ترابية",
+      },
+    ],
+    photoCredit: "الصور: HR Surveyors / Cvstr عبر Wikimedia Commons",
+    photoSource: "المصدر",
+    photoChanges: "قُصّت وصُغّرت وحُوّلت إلى WebP.",
     howKicker: "كيف يعمل",
     howTitle: "ثلاث خطوات وتبدأ",
     steps: [
@@ -300,6 +339,30 @@ const COPY: Record<Lang, Copy> = {
       { title: "Compensation de polygonale", body: "Tableau de fermeture et de correction et tracé sur un seul écran." },
       { title: "Rapport prêt", body: "Votre résultat sur une page A4 propre, à l'identité TOPOX et de votre bureau." },
     ],
+    fieldKicker: "Sur le terrain",
+    fieldTitle: "La station totale telle que vous la connaissez",
+    fieldBody:
+      "De vraies photos de chantier : l'appareil sur son trépied, l'implantation au coucher du soleil, et des parcelles mesurées avant construction. TOPOX vous accompagne du premier point au rapport.",
+    photos: [
+      {
+        title: "La station en action",
+        body: "Le voyant de guidage vert, sur un terrain prêt à bâtir.",
+        alt: "Station totale réelle sur trépied avec voyant de guidage vert sur un chantier",
+      },
+      {
+        title: "Implantation au couchant",
+        body: "Repérage des fondations et des armatures avant le coulage.",
+        alt: "Station totale sur trépied jaune près des armatures de fondation au coucher du soleil",
+      },
+      {
+        title: "Des parcelles mesurées avant de bâtir",
+        body: "La station domine un nouveau lotissement et ses terrassements.",
+        alt: "Station totale sur trépied jaune dominant un lotissement et des terrassements",
+      },
+    ],
+    photoCredit: "Photos : HR Surveyors / Cvstr via Wikimedia Commons",
+    photoSource: "Source",
+    photoChanges: "Recadrées, redimensionnées et converties en WebP.",
     howKicker: "Comment ça marche",
     howTitle: "Trois étapes pour commencer",
     steps: [
@@ -450,6 +513,30 @@ const COPY: Record<Lang, Copy> = {
       { title: "Traverse adjustment", body: "Closure and correction table and polygon plot on one screen." },
       { title: "Report ready", body: "Your result on a clean A4 page with TOPOX and your office identity." },
     ],
+    fieldKicker: "From the field",
+    fieldTitle: "The total station as you know it",
+    fieldBody:
+      "Real site photographs: the instrument on its tripod, set-out at sunset, and residential plots measured before building. TOPOX stays with you from the first point to the report.",
+    photos: [
+      {
+        title: "The station at work",
+        body: "The green guide light showing on a cleared construction site.",
+        alt: "Real total station on a tripod with a green guide light on a construction site",
+      },
+      {
+        title: "Set-out at sunset",
+        body: "Marking foundations and reinforcement before the pour.",
+        alt: "Total station on a yellow tripod beside foundation reinforcement at sunset",
+      },
+      {
+        title: "Plots measured before building",
+        body: "The station overlooking a new residential development and earthworks.",
+        alt: "Total station on a yellow tripod overlooking a residential development and earthworks",
+      },
+    ],
+    photoCredit: "Photos: HR Surveyors / Cvstr via Wikimedia Commons",
+    photoSource: "Source",
+    photoChanges: "Cropped, resized and converted to WebP.",
     howKicker: "How it works",
     howTitle: "Three steps to start",
     steps: [
@@ -522,6 +609,29 @@ const COPY: Record<Lang, Copy> = {
 };
 
 const FEATURE_ICONS = [Layers, Calculator, Route, PenTool, FileDown, FolderKanban, WifiOff, Signal];
+
+// Real total-station field photographs, optimized to WebP and embedded
+// as data URIs in ./photos (no hotlinking, no binary files in the repo).
+// HR Surveyors / Cvstr, Wikimedia Commons, CC BY 4.0 — attribution and
+// licence links render with each photo.
+const FIELD_PHOTOS = [
+  {
+    src: TOTAL_STATION_ACTIVE,
+    source: "https://commons.wikimedia.org/wiki/File:Active_total_station_on_a_construction_site.jpg",
+    imgClass: "object-center",
+  },
+  {
+    src: TOTAL_STATION_SETOUT_SUNSET,
+    source: "https://commons.wikimedia.org/wiki/File:Total_station_construction_set-out_at_sunset.jpg",
+    imgClass: "object-[68%_center]",
+  },
+  {
+    src: TOTAL_STATION_HERO,
+    source: "https://commons.wikimedia.org/wiki/File:Total_station_overlooking_a_residential_development.jpg",
+    imgClass: "object-[28%_center]",
+  },
+];
+const PHOTO_LICENSE = "https://creativecommons.org/licenses/by/4.0/";
 
 function SectionHead({ kicker, title, body }: { kicker?: string; title: string; body?: string }) {
   return (
@@ -763,45 +873,62 @@ export function Landing() {
       </header>
 
       {/* Hero */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-[#e9f4ec] via-[#f4f8f4] to-[#f4f8f4]">
-        <svg className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.55]" aria-hidden preserveAspectRatio="none" viewBox="0 0 1200 560">
-          <path d="M-40 430 C220 360 380 470 640 405 S1040 320 1260 385" fill="none" stroke="#bcd8c2" strokeWidth="2" />
-          <path d="M-40 490 C240 420 420 525 680 460 S1060 380 1260 440" fill="none" stroke="#cfe0d4" strokeWidth="2" />
-          <path d="M-40 370 C200 305 360 410 610 350 S1020 265 1260 325" fill="none" stroke="#d8e6db" strokeWidth="2" />
-        </svg>
+      <section className="relative overflow-hidden bg-[#07130d] text-white">
+        {/* Real total station over a residential development (credited
+            below and in the field gallery), under a CAD Dark veil. */}
+        <img
+          src={TOTAL_STATION_HERO}
+          alt=""
+          aria-hidden
+          loading="eager"
+          className="absolute inset-0 h-full w-full object-cover object-[30%_center] opacity-60"
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-t from-[#07130d] via-[#04120b]/45 to-[#04120b]/70"
+          aria-hidden
+        />
+        <div
+          className="pointer-events-none absolute inset-0"
+          aria-hidden
+          style={{
+            backgroundImage:
+              "linear-gradient(rgba(245,196,0,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(245,196,0,0.07) 1px, transparent 1px)",
+            backgroundSize: "44px 44px",
+          }}
+        />
         <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-4 pb-20 pt-12 sm:px-6 lg:grid-cols-2 lg:pt-16">
           <div className="text-center lg:text-start">
-            <p className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-1.5 text-sm font-extrabold text-[#0b5d3b] shadow-sm ring-1 ring-[#cfe0d4]">
+            <p className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-sm font-extrabold text-[#ffe27a] shadow-sm ring-1 ring-white/25 backdrop-blur">
               <span className="h-2 w-2 rounded-full bg-[#f5c400]" aria-hidden />
               {copy.heroBadge}
             </p>
             <h1 className="mt-5 text-[36px] font-extrabold leading-[1.25] sm:text-[46px]">
               {copy.heroTitleA}
-              <span className="block text-[#0b5d3b]">
+              <span className="block text-[#f5c400]">
                 {copy.heroTitleB}
-                <span className="mt-1 block h-2 w-40 rounded-full bg-[#f5c400] max-lg:mx-auto" aria-hidden />
+                <span className="mt-1 block h-2 w-40 rounded-full bg-[#2f9e63] max-lg:mx-auto" aria-hidden />
               </span>
             </h1>
-            <p className="mx-auto mt-5 max-w-xl text-[17px] leading-relaxed text-[#3d5747] lg:mx-0">
+            <p className="mx-auto mt-5 max-w-xl text-[17px] leading-relaxed text-white/85 lg:mx-0">
               {copy.heroBody}
             </p>
             <div className="mt-7 flex flex-wrap items-center justify-center gap-3 lg:justify-start">
               <CtaButton>{copy.ctaTrial}</CtaButton>
               <a
                 href="#features"
-                className="inline-flex min-h-12 items-center justify-center rounded-full bg-white px-6 py-3 font-extrabold text-[#0b5d3b] ring-2 ring-[#0b5d3b]/25 transition hover:ring-[#0b5d3b]/50 active:scale-[0.98]"
+                className="inline-flex min-h-12 items-center justify-center rounded-full bg-white/10 px-6 py-3 font-extrabold text-white ring-2 ring-white/35 backdrop-blur transition hover:bg-white/20 active:scale-[0.98]"
               >
                 {copy.ctaFeatures}
               </a>
             </div>
-            <p className="mt-4 text-sm font-semibold text-[#4d6357]">{copy.heroNote}</p>
+            <p className="mt-4 text-sm font-semibold text-white/70">{copy.heroNote}</p>
             <ul className="mt-7 flex flex-wrap justify-center gap-2 lg:justify-start">
               {copy.trust.map((item) => (
                 <li
                   key={item}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1.5 text-[13px] font-bold text-[#33503f] ring-1 ring-[#d8e6db]"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[13px] font-bold text-white ring-1 ring-white/20 backdrop-blur"
                 >
-                  <Check size={15} aria-hidden className="text-[#0e7a4f]" />
+                  <Check size={15} aria-hidden className="text-[#f5c400]" />
                   {item}
                 </li>
               ))}
@@ -811,6 +938,25 @@ export function Landing() {
             <PhoneMockup copy={copy} />
           </div>
         </div>
+        <p dir="ltr" className="relative pb-3 text-center text-[11px] font-semibold text-white/55">
+          <a
+            href="https://commons.wikimedia.org/wiki/File:Total_station_overlooking_a_residential_development.jpg"
+            target="_blank"
+            rel="noreferrer"
+            className="underline decoration-[#f5c400]/60 underline-offset-2 hover:text-white"
+          >
+            HR Surveyors / Cvstr
+          </a>
+          {" · "}
+          <a
+            href={PHOTO_LICENSE}
+            target="_blank"
+            rel="noreferrer"
+            className="underline decoration-[#f5c400]/60 underline-offset-2 hover:text-white"
+          >
+            CC BY 4.0
+          </a>
+        </p>
       </section>
 
       {/* Problem / solution */}
@@ -896,6 +1042,72 @@ export function Landing() {
               </article>
             ))}
           </div>
+        </div>
+      </section>
+
+      {/* Field gallery: real total-station photographs (CC BY 4.0) */}
+      <section id="field" className="relative overflow-hidden bg-[#07130d] py-16 text-white">
+        <div
+          className="pointer-events-none absolute inset-0"
+          aria-hidden
+          style={{
+            backgroundImage:
+              "linear-gradient(rgba(245,196,0,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(245,196,0,0.06) 1px, transparent 1px)",
+            backgroundSize: "44px 44px",
+          }}
+        />
+        <div className="relative mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="mx-auto max-w-2xl text-center">
+            <p className="text-sm font-extrabold uppercase tracking-wide text-[#f5c400]">{copy.fieldKicker}</p>
+            <h2 className="mt-2 text-[28px] font-extrabold leading-snug sm:text-[34px]">{copy.fieldTitle}</h2>
+            <p className="mt-3 text-[16px] leading-relaxed text-white/75">{copy.fieldBody}</p>
+          </div>
+          <div className="mt-10 grid gap-5 md:grid-cols-3">
+            {FIELD_PHOTOS.map((photo, i) => {
+              const caption = copy.photos[i];
+              if (!caption) return null;
+              return (
+                <figure
+                  key={photo.source}
+                  className="overflow-hidden rounded-[24px] bg-[#0d1f15] ring-1 ring-white/10"
+                >
+                  <img
+                    src={photo.src}
+                    alt={caption.alt}
+                    loading="lazy"
+                    className={`aspect-[4/5] w-full object-cover ${photo.imgClass}`}
+                  />
+                  <figcaption className="p-5">
+                    <h3 className="font-extrabold">{caption.title}</h3>
+                    <p className="mt-1 text-[15px] leading-relaxed text-white/70">{caption.body}</p>
+                    <p className="mt-3 text-[12px] font-semibold text-white/55">
+                      HR Surveyors / Cvstr ·{" "}
+                      <a
+                        href={photo.source}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline decoration-[#f5c400]/60 underline-offset-2 hover:text-white"
+                      >
+                        {copy.photoSource}
+                      </a>
+                      {" · "}
+                      <a
+                        href={PHOTO_LICENSE}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline decoration-[#f5c400]/60 underline-offset-2 hover:text-white"
+                      >
+                        CC BY 4.0
+                      </a>
+                    </p>
+                  </figcaption>
+                </figure>
+              );
+            })}
+          </div>
+          <p className="mt-6 text-center text-[13px] font-semibold text-white/55">
+            {copy.photoCredit} · CC BY 4.0 — {copy.photoChanges}
+          </p>
         </div>
       </section>
 
