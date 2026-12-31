@@ -13,6 +13,8 @@ import {
   Layers, MessageCircle, PenTool, Route, Signal, WifiOff,
 } from "lucide-react";
 import { RippleCta } from "../animata/RippleCta";
+import { FlowNumber } from "../motion/FlowNumber";
+import { Reveal } from "../motion/Reveal";
 import { TopoxLogo } from "../brand/Logo";
 import type { Lang } from "../i18n";
 import { CALCULATOR_COUNT, PRICING } from "../pricing";
@@ -980,6 +982,21 @@ export function Landing() {
                 </li>
               ))}
             </ul>
+            {/* Factual stats only (registry/pricing constants), digit-roll. */}
+            <dl className="mt-7 grid max-w-md grid-cols-3 gap-2 max-lg:mx-auto">
+              {[
+                { value: String(CALCULATOR_COUNT), label: lang === "fr" ? "calculs topo" : lang === "en" ? "survey calculators" : "حاسبة مساحة" },
+                { value: "3", label: lang === "fr" ? "langues AR·FR·EN" : lang === "en" ? "languages AR·FR·EN" : "لغات عربي·FR·EN" },
+                { value: String(PRICING.trialDays), label: lang === "fr" ? "jours d'essai Pro" : lang === "en" ? "days Pro trial" : "أيام تجربة Pro" },
+              ].map((stat) => (
+                <div key={stat.label} className="rounded-2xl bg-white/10 px-2 py-3 text-center ring-1 ring-white/20 backdrop-blur">
+                  <dd className="text-[26px] font-extrabold leading-none text-[#f5c400]">
+                    <FlowNumber value={stat.value} />
+                  </dd>
+                  <dt className="mt-1.5 text-[12px] font-bold leading-snug text-white/80">{stat.label}</dt>
+                </div>
+              ))}
+            </dl>
           </div>
           <div className="pb-6">
             <PhoneMockup copy={copy} />
@@ -1009,7 +1026,7 @@ export function Landing() {
       {/* Problem / solution */}
       <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
         <SectionHead kicker={copy.problemKicker} title={copy.problemTitle} />
-        <div className="mt-10 grid gap-4 md:grid-cols-3">
+        <Reveal className="mt-10 grid gap-4 md:grid-cols-3">
           {copy.problems.map((problem) => (
             <article key={problem.title} className="rounded-[24px] bg-white p-6 shadow-[0_8px_28px_rgba(11,93,59,0.08)] ring-1 ring-[#d8e6db]">
               <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#fff3c4] text-[#7c6200]">
@@ -1019,7 +1036,7 @@ export function Landing() {
               <p className="mt-2 leading-relaxed text-[#4d6357]">{problem.body}</p>
             </article>
           ))}
-        </div>
+        </Reveal>
         <div className="mt-6 grid items-center gap-8 overflow-hidden rounded-[28px] bg-[#0b5d3b] p-7 text-white shadow-[0_18px_44px_rgba(11,93,59,0.30)] sm:p-10 lg:grid-cols-[1.25fr_1fr]">
           <div>
             <h3 className="text-[26px] font-extrabold leading-snug">{copy.solutionTitle}</h3>
@@ -1074,7 +1091,7 @@ export function Landing() {
       <section id="features" className="scroll-mt-24 bg-white py-16">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <SectionHead kicker={copy.featuresKicker} title={copy.featuresTitle} body={copy.featuresBody} />
-          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Reveal className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {copy.features.map((feature, i) => {
               const Icon = FEATURE_ICONS[i % FEATURE_ICONS.length] ?? Layers;
               return (
@@ -1091,11 +1108,11 @@ export function Landing() {
                 </article>
               );
             })}
-          </div>
+          </Reveal>
 
           {/* Showcase mockups */}
           <h3 className="mt-16 text-center text-[24px] font-extrabold">{copy.showcaseTitle}</h3>
-          <div className="mt-8 grid gap-5 md:grid-cols-3">
+          <Reveal className="mt-8 grid gap-5 md:grid-cols-3">
             {copy.showcase.map((item, i) => (
               <article key={item.title} className="overflow-hidden rounded-[24px] bg-white shadow-[0_10px_32px_rgba(11,93,59,0.10)] ring-1 ring-[#d8e6db]">
                 <ShowcaseArt index={i} />
@@ -1105,7 +1122,7 @@ export function Landing() {
                 </div>
               </article>
             ))}
-          </div>
+          </Reveal>
         </div>
       </section>
 
@@ -1196,7 +1213,7 @@ export function Landing() {
       <section id="pricing" className="scroll-mt-24 bg-[#e9f4ec] py-16">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <SectionHead kicker={copy.pricingKicker} title={copy.pricingTitle} body={copy.pricingBody} />
-          <div className="mx-auto mt-10 grid max-w-5xl gap-5 md:grid-cols-3">
+          <Reveal className="mx-auto mt-10 grid max-w-5xl gap-5 md:grid-cols-3">
             <article className="rounded-[28px] bg-white p-7 shadow-[0_10px_32px_rgba(11,93,59,0.08)] ring-1 ring-[#d8e6db]">
               <h3 className="text-[18px] font-extrabold text-[#33503f]">{copy.freeName}</h3>
               <p className="mt-3 text-[36px] font-extrabold leading-none text-[#10231a]">{copy.freePrice}</p>
@@ -1273,7 +1290,7 @@ export function Landing() {
                 {copy.nav.open}
               </a>
             </article>
-          </div>
+          </Reveal>
           <p className="mx-auto mt-6 max-w-3xl text-center text-sm font-bold text-[#33503f]">
             {copy.pricingNote}
           </p>

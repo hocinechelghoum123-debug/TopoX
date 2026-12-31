@@ -485,7 +485,7 @@ function BottomNav({ tab, go }: { tab: string; go: (r: Route) => void }) {
     >
       <span className="relative flex h-8 w-10 items-center justify-center">
         {icon}
-        {active && <span aria-hidden className="absolute -bottom-0.5 h-1 w-5 rounded-full bg-[var(--accent)]" />}
+        {active && <span aria-hidden className="nav-indicator absolute -bottom-0.5 h-1 w-5 rounded-full bg-[var(--accent)]" />}
       </span>
       <span dir={key === "dxf" ? "ltr" : undefined} className="max-w-full truncate whitespace-nowrap leading-tight">
         {short[key]}
@@ -495,7 +495,7 @@ function BottomNav({ tab, go }: { tab: string; go: (r: Route) => void }) {
   return (
     <nav
       aria-label={t("التنقل الرئيسي")}
-      className="no-print fixed inset-x-2 bottom-safe-offset-3 z-30 mx-auto max-w-3xl rounded-[24px] bg-[var(--surface)]/95 p-1.5 shadow-[var(--shadow-pop)] ring-1 ring-[var(--border)] backdrop-blur-xl sm:inset-x-3 lg:max-w-2xl"
+      className="glass-lite no-print fixed inset-x-2 bottom-safe-offset-3 z-30 mx-auto max-w-3xl rounded-[24px] p-1.5 ring-1 ring-[var(--border)] sm:inset-x-3 lg:max-w-2xl"
     >
       <div className="flex items-stretch gap-0.5">
         {item("home", t("المشاريع"), <FolderOpen size={22} aria-hidden />, { kind: "home" })}

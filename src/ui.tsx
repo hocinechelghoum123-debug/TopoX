@@ -262,7 +262,13 @@ export function ResultRow({ label, value, strong }: { label: string; value: stri
     <div className="flex items-baseline justify-between gap-3 border-b border-[var(--border)] py-2 last:border-0">
       <span className="text-sm text-[var(--dim)]">{label}</span>
       <span className={`num text-end ${strong ? "text-xl font-bold text-[var(--text)]" : "font-semibold text-[var(--text)]"}`}>
-        {value}
+        {/* Strong results settle subtly on change; digits never roll
+            here — coordinates must stay instantly readable. */}
+        {strong ? (
+          <span key={value} className="value-settle">{value}</span>
+        ) : (
+          value
+        )}
       </span>
     </div>
   );

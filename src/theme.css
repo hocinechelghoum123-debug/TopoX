@@ -51,7 +51,16 @@
   --radius-lg: 16px;
   --shadow-card: 0 1px 2px rgba(0,0,0,.4), 0 14px 34px -18px rgba(0,0,0,.7);
   --shadow-pop: 0 22px 52px -20px rgba(0,0,0,.75);
+  /* Motion tokens (2026-12-31 study; see src/motion/flow.ts):
+     Bézier curves evaluated by the browser — no JS easing solver. */
   --ease-premium: cubic-bezier(.22,.9,.28,1);
+  --ease-out-expo: cubic-bezier(.16,1,.3,1);
+  --ease-in-out: cubic-bezier(.65,0,.35,1);
+  --ease-pop: cubic-bezier(.34,1.45,.64,1);
+  --dur-press: 140ms;
+  --dur-base: 220ms;
+  --dur-screen: 380ms;
+  --dur-digit: 560ms;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-alt);
   --space-muted: var(--dim);
@@ -240,17 +249,83 @@ input, select, textarea {
 
 /* Premium pass: consistent motion, focus and surface treatment.
    Identity unchanged — green/white/yellow total-station palette. */
-@keyframes screen-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.screen-enter { animation: screen-enter .32s var(--ease-premium) both; }
-@keyframes modal-enter { from { opacity: 0; transform: translateY(16px) scale(.99); } to { opacity: 1; transform: none; } }
-.modal-enter { animation: modal-enter .28s var(--ease-premium) both; }
+@keyframes screen-enter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.screen-enter { animation: screen-enter var(--dur-screen) var(--ease-out-expo) both; }
+@keyframes modal-enter { from { opacity: 0; transform: translateY(18px) scale(.99); } to { opacity: 1; transform: none; } }
+.modal-enter { animation: modal-enter .34s var(--ease-out-expo) both; }
+/* Staggered entrances (home tool cards, landing groups): 45ms steps,
+   capped — the whole group settles inside ~600ms. */
+@keyframes rise-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .stagger-in > * { animation: rise-in .44s var(--ease-out-expo) both; }
+  .stagger-in > *:nth-child(2) { animation-delay: 45ms; }
+  .stagger-in > *:nth-child(3) { animation-delay: 90ms; }
+  .stagger-in > *:nth-child(4) { animation-delay: 135ms; }
+  .stagger-in > *:nth-child(n+5) { animation-delay: 180ms; }
+  .rise-in { animation: rise-in .44s var(--ease-out-expo) both; }
+}
+/* Scroll reveal (landing): visible by default; Reveal.tsx arms the
+   hidden state only when IO + motion are available. */
+.reveal-group > * { transition: opacity .5s var(--ease-out-expo), transform .5s var(--ease-out-expo); }
+.reveal-armed > * { opacity: 0; transform: translateY(16px); }
+.reveal-shown > *:nth-child(2) { transition-delay: 55ms; }
+.reveal-shown > *:nth-child(3) { transition-delay: 110ms; }
+.reveal-shown > *:nth-child(4) { transition-delay: 165ms; }
+.reveal-shown > *:nth-child(n+5) { transition-delay: 220ms; }
+@media print {
+  .reveal-armed > * { opacity: 1; transform: none; }
+}
+/* FlowNumber digit-roll (counts/stats only — see FlowNumber.tsx). */
+.flow-num { display: inline-block; vertical-align: baseline; }
+.flow-num-inner { display: inline-flex; align-items: baseline; line-height: 1; }
+.flow-digit {
+  display: inline-block; width: 1ch; height: 1em;
+  overflow: hidden; text-align: center;
+}
+.flow-digit-strip {
+  display: flex; flex-direction: column;
+  transition: transform var(--dur-digit) var(--ease-out-expo);
+  will-change: transform;
+}
+.flow-digit-cell { height: 1em; line-height: 1; }
+.flow-char { display: inline-block; }
+/* Calculator result settle: strong values fade/slide 4px on change —
+   readable instantly, never a rolling coordinate. */
+@keyframes value-settle { from { opacity: .35; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .value-settle { display: inline-block; animation: value-settle .22s var(--ease-out-expo) both; }
+}
+/* Glass-lite chrome (bottom nav): CSS blur + top highlight only.
+   No WebGL refraction (Liquid Glass package rejected: weight,
+   iOS Safari risk, outdoor legibility). Sun theme + reduced
+   transparency stay fully solid for field contrast. */
+.glass-lite {
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  box-shadow: var(--shadow-pop), inset 0 1px 0 color-mix(in srgb, var(--text) 14%, transparent);
+}
+:root[data-theme="sun"] .glass-lite {
+  background: var(--surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass-lite { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@keyframes nav-pop { from { transform: scaleX(.3); opacity: 0; } to { transform: scaleX(1); opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  .nav-indicator { animation: nav-pop .3s var(--ease-pop) both; }
+}
 @media (prefers-reduced-motion: reduce) {
   .screen-enter, .modal-enter { animation: none; }
+  .reveal-armed > * { opacity: 1; transform: none; }
+  .flow-digit-strip { transition: none; }
   *, *::before, *::after { transition-duration: .01ms !important; }
 }
 button, a, input, select, textarea, summary {
-  transition: transform .16s var(--ease-premium), background-color .18s ease,
-    color .18s ease, box-shadow .2s ease, border-color .18s ease, opacity .18s ease;
+  transition: transform var(--dur-press) var(--ease-premium), background-color .18s ease,
+    color .18s ease, box-shadow var(--dur-base) ease, border-color .18s ease, opacity .18s ease;
 }
 :focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; }
 ::selection { background: var(--accent); color: var(--on-accent); }
@@ -292,7 +367,7 @@ p { text-wrap: pretty; }
 
 /* CAD workspace chrome: precise, high-contrast, consistent. */
 .card-premium { border-radius: var(--radius-lg); }
-nav[aria-label] { backdrop-filter: none; }
+/* Bottom nav uses .glass-lite (above); reader chrome stays solid. */
 @media (min-width: 1024px) {
   .card-premium { border-radius: 14px; }
 }

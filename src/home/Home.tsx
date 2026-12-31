@@ -5,6 +5,7 @@ import { DxfPlanArt, EquipmentArt, NotebookArt, QuantitiesArt, SurveyGlyph, Surv
 import { useT, type Lang } from "../i18n";
 import { daysUntil, formatDate, mergePrefs, proFeaturesLocked, todayStr, type Project, type State } from "../lib";
 import { EmptyState, Modal, PrimaryButton } from "../ui";
+import { FlowNumber } from "../motion/FlowNumber";
 import { SubscriptionBanner } from "../shared/SubscriptionBits";
 import { ProjectCard, ProjectForm } from "../projects/Projects";
 import type { Route } from "../shared/route";
@@ -309,7 +310,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
 
       <h2 className="eyebrow mb-3 mt-6">{t("وصول سريع")}</h2>
       {/* 2×2 illustrated tool cards (4 across on desktop) */}
-      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+      <div className="stagger-in grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         {tools.map((tool) => (
           <button
             key={tool.title}
@@ -341,7 +342,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         type="button"
         onClick={() => go(locked ? { kind: "subscription", lockedNotice: true } : { kind: "dxf" })}
         aria-label={t("قراءة DXF / DWG")}
-        className="mt-3.5 flex w-full items-center gap-3 overflow-hidden lift rounded-[var(--radius-lg)] bg-[linear-gradient(135deg,var(--navy),var(--navy-2))] p-3 text-start text-[var(--on-navy)] shadow-[var(--shadow-pop)] ring-1 ring-[var(--accent)]/50 active:scale-[0.99] sm:p-4"
+        className="rise-in mt-3.5 flex w-full items-center gap-3 overflow-hidden lift rounded-[var(--radius-lg)] bg-[linear-gradient(135deg,var(--navy),var(--navy-2))] p-3 text-start text-[var(--on-navy)] shadow-[var(--shadow-pop)] ring-1 ring-[var(--accent)]/50 active:scale-[0.99] sm:p-4"
       >
         <span className="block h-[76px] w-[118px] shrink-0 overflow-hidden rounded-2xl bg-[var(--tint-green)] p-1">
           <DxfPlanArt label={t("قراءة DXF / DWG")} />
@@ -367,7 +368,8 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         type="button"
         onClick={() => go({ kind: "field" })}
         aria-label={t3(L("الرفع الميداني GPS", "Levé terrain GPS", "Field surveying GPS"))}
-        className="mt-3.5 flex w-full items-center gap-3 card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] p-3.5 text-start ring-1 ring-[var(--border)] active:scale-[0.99] sm:p-4"
+        className="rise-in mt-3.5 flex w-full items-center gap-3 card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] p-3.5 text-start ring-1 ring-[var(--border)] active:scale-[0.99] sm:p-4"
+        style={{ animationDelay: "70ms" }}
       >
         <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--navy)] text-[var(--accent)]">
           <Satellite size={26} aria-hidden />
@@ -391,14 +393,15 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         type="button"
         onClick={() => go({ kind: "clients" })}
         aria-label={t("العملاء")}
-        className="mt-3.5 flex w-full items-center gap-3 card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] p-3.5 text-start ring-1 ring-[var(--border)] active:scale-[0.99] sm:p-4"
+        className="rise-in mt-3.5 flex w-full items-center gap-3 card-premium lift rounded-[var(--radius-lg)] bg-[var(--surface)] p-3.5 text-start ring-1 ring-[var(--border)] active:scale-[0.99] sm:p-4"
+        style={{ animationDelay: "140ms" }}
       >
         <span className="h-12 w-12 shrink-0 overflow-hidden rounded-2xl">
           <SurveyGlyph kind="clients" />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-base font-bold leading-snug">
-            {t("العملاء")} <span className="num text-[var(--dim)]">· {state.clients.length}</span>
+            {t("العملاء")} <span className="text-[var(--dim)]">· <FlowNumber value={String(state.clients.length)} /></span>
           </span>
           <span className="mt-0.5 block text-sm leading-relaxed text-[var(--dim)]">
             {t("زبائنك ومشاريعهم في مكان واحد")}
@@ -419,7 +422,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <h2 className="text-lg font-bold">
             {t("مشاريع حديثة")} <span className="text-[var(--dim)]">·</span>{" "}
-            <span className="num">{realProjects}</span>
+            <FlowNumber value={String(realProjects)} />
           </h2>
           <span className="flex shrink-0 gap-2">
             <button
