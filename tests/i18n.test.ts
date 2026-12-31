@@ -1,10 +1,15 @@
-// i18n coverage: ar/fr/en dictionaries must stay in lock-step, English
+// i18n coverage: fr/ar/en dictionaries must stay in lock-step, English
 // must contain no Arabic leftovers, and composite strings (counts, names)
 // must translate fully in fr and en. User data is never translated.
+// Language order (2026-12-31): French first on a new device, then
+// العربية, then English; a stored/explicit choice is preserved.
 import { describe, expect, test } from "bun:test";
 import {
-  LANGUAGES, isLang, registerDictionary, translate, translateKey,
+  DEFAULT_LANG, LANGUAGES, initialLang, isLang, registerDictionary,
+  resolveLang, translate, translateKey,
 } from "../src/i18n-data";
+import { seedStore } from "../src/local/seed";
+import { readFileSync } from "node:fs";
 import { FR } from "../src/i18n-fr";
 import { EN } from "../src/i18n-en";
 
@@ -38,13 +43,57 @@ describe("dictionary parity", () => {
       .map(([key]) => key);
     expect(leftovers).toEqual([]);
   });
-  test("languages: ar is the only RTL one", () => {
-    expect(LANGUAGES.map((l) => [l.code, l.dir])).toEqual([
-      ["ar", "rtl"], ["fr", "ltr"], ["en", "ltr"],
+  test("languages: Français, العربية, English — ar is the only RTL one", () => {
+    expect(LANGUAGES.map((l) => [l.code, l.label, l.dir])).toEqual([
+      ["fr", "Français", "ltr"],
+      ["ar", "العربية", "rtl"],
+      ["en", "English", "ltr"],
     ]);
     expect(isLang("en")).toBe(true);
     expect(isLang("de")).toBe(false);
-    expect(LANGUAGES.map((l) => l.code).sort()).toEqual(["ar", "en", "fr"]);
+  });
+  test("French first for a new device, stored choice preserved", () => {
+    expect(DEFAULT_LANG).toBe("fr");
+    expect(initialLang(null)).toBe("fr");
+    expect(initialLang(undefined)).toBe("fr");
+    expect(initialLang("de")).toBe("fr");
+    expect(initialLang("ar")).toBe("ar");
+    expect(initialLang("en")).toBe("en");
+    // Brand-new device: no stored choice, seeded settings are French.
+    expect(seedStore().settings.language).toBe("fr");
+    expect(resolveLang({ stored: null, explicit: false, saved: "fr" }))
+      .toBe("fr");
+    // Saved settings from before are preserved, never reset to French.
+    expect(resolveLang({ stored: null, explicit: false, saved: "ar" }))
+      .toBe("ar");
+    expect(resolveLang({ stored: "ar", explicit: false, saved: "ar" }))
+      .toBe("ar");
+    // An explicit tap (e.g. العربية on the landing page before the
+    // first app open) wins over the seeded French default.
+    expect(resolveLang({ stored: "ar", explicit: true, saved: "fr" }))
+      .toBe("ar");
+    expect(resolveLang({ stored: "en", explicit: true, saved: "ar" }))
+      .toBe("en");
+    expect(resolveLang({ stored: "fr", explicit: true, saved: "ar" }))
+      .toBe("fr");
+  });
+  test("every selector lists Français, العربية, English in that order", () => {
+    const read = (rel: string) =>
+      readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
+    const codeOrder =
+      /\{ code: "fr", label: "Français" \},\s*\{ code: "ar", label: "العربية" \},\s*\{ code: "en", label: "English" \}/;
+    expect(read("src/home/Home.tsx")).toMatch(codeOrder);
+    expect(read("src/landing/Landing.tsx")).toMatch(codeOrder);
+    expect(read("src/settings/Settings.tsx")).toMatch(
+      /\{ value: "fr", label: "Français" \},\s*\{ value: "ar", label: "العربية" \},\s*\{ value: "en", label: "English" \}/,
+    );
+    // First paint is French too: html lang/dir and the boot splash.
+    const indexHtml = read("index.html");
+    expect(indexHtml).toContain('<html lang="fr" dir="ltr">');
+    expect(indexHtml).toContain("Chargement de vos projets");
+    const manifest = JSON.parse(read("public/manifest.webmanifest"));
+    expect(manifest.lang).toBe("fr");
+    expect(manifest.dir).toBe("ltr");
   });
 });
 

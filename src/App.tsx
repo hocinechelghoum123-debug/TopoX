@@ -4,13 +4,16 @@
 // reports/, settings/) — P0 modularisation, behaviour unchanged.
 // Heavy screens (DXF/DWG, calculators, reports, settings) are lazy-loaded.
 
-import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   ChartColumn, FileText, FolderOpen, Layers, Search,
 } from "lucide-react";
 import { api } from "./api";
-import { LangProvider, isLang, translate, useT, type Lang } from "./i18n";
+import {
+  LangProvider, isLang, resolveLang, translate, useT,
+  LANG_EXPLICIT_KEY, LANG_STORAGE_KEY, type Lang,
+} from "./i18n";
 import {
   mergePrefs, proFeaturesLocked, setDigitMode, type State,
 } from "./lib";
@@ -86,18 +89,40 @@ function ScreenFallback() {
 }
 
 export function App() {
-  const [lang, setLang] = useState<Lang>(() => {
+  // Language on open (2026-12-31): French first for a new device, in
+  // the order Français / العربية / English. A language the user
+  // explicitly tapped (landing, home or Settings) is never overridden
+  // by a seeded default, and a saved settings language from before is
+  // preserved. Last good state from this device is read once here too:
+  // home renders from it immediately while the fresh query runs, so a
+  // slow connection can never leave the app on an endless loading
+  // screen.
+  const [boot] = useState(() => {
+    let stored: string | null = null;
+    let explicit = false;
     try {
-      const stored = window.localStorage.getItem("massahi-lang");
-      return isLang(stored) ? stored : "ar";
+      stored = window.localStorage.getItem(LANG_STORAGE_KEY);
+      explicit = window.localStorage.getItem(LANG_EXPLICIT_KEY) === "1";
     } catch {
-      return "ar";
+      // storage unavailable: French default, saved settings may follow
     }
+    const cachedBoot = readCachedState();
+    return {
+      stored,
+      explicitLang: explicit && isLang(stored) ? stored : null,
+      cachedBoot,
+      lang: resolveLang({
+        stored, explicit, saved: cachedBoot?.state.settings.language,
+      }),
+    };
   });
-  // Last good state from this device, read once: home renders from it
-  // immediately while the fresh query runs, so a slow connection can
-  // never leave the app on an endless loading screen.
-  const [cachedBoot] = useState(() => readCachedState());
+  const [lang, setLang] = useState<Lang>(boot.lang);
+  const [explicitLang, setExplicitLang] = useState<Lang | null>(boot.explicitLang);
+  // An explicit choice made on the landing page (or before the store
+  // was reset) still has to be written into the saved settings once
+  // they load; a tap in this session saves itself in changeLang.
+  const pendingExplicitSync = useRef<Lang | null>(boot.explicitLang);
+  const cachedBoot = boot.cachedBoot;
   const stateQuery = useQuery({
     queryKey: ["state"],
     queryFn: () => api.getState({}),
@@ -114,18 +139,67 @@ export function App() {
   }, [stateQuery.isPending]);
   const serverLang = stateQuery.data?.settings.language;
 
-  // Server setting is authoritative once loaded; localStorage only
-  // covers the loading screen and instant first paint.
+  const saveLang = useMutation({
+    mutationFn: (next: Lang) => {
+      const settings = stateQuery.data?.settings;
+      return api.saveSettings({
+        coordDecimals: settings?.coordDecimals ?? 3,
+        angleUnit: settings?.angleUnit ?? "dms",
+        language: next,
+      });
+    },
+    onSuccess: () => void stateQuery.refetch(),
+    onError: () => {},
+  });
+  const changeLang = (next: Lang) => {
+    pendingExplicitSync.current = null;
+    setExplicitLang(next);
+    setLang(next);
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, next);
+      window.localStorage.setItem(LANG_EXPLICIT_KEY, "1");
+    } catch {
+      // storage unavailable; saved settings still persist the choice
+    }
+    saveLang.mutate(next);
+  };
+
+  // Saved settings are authoritative once loaded — unless the user
+  // explicitly chose a language, which is preserved and written back
+  // into the settings instead of being overridden by them.
   useEffect(() => {
-    if (serverLang) setLang(serverLang);
-  }, [serverLang]);
+    if (!serverLang) return;
+    if (explicitLang) {
+      const pending = pendingExplicitSync.current;
+      pendingExplicitSync.current = null;
+      if (pending && serverLang !== pending) saveLang.mutate(pending);
+      return;
+    }
+    setLang(serverLang);
+  }, [serverLang, explicitLang, saveLang.mutate]);
+  // Another tab tapped a language: follow that explicit choice.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== LANG_STORAGE_KEY || !isLang(event.newValue)) return;
+      try {
+        if (window.localStorage.getItem(LANG_EXPLICIT_KEY) !== "1") return;
+      } catch {
+        return;
+      }
+      pendingExplicitSync.current = null;
+      setExplicitLang(event.newValue);
+      setLang(event.newValue);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
     try {
-      window.localStorage.setItem("massahi-lang", lang);
+      window.localStorage.setItem(LANG_STORAGE_KEY, lang);
     } catch {
-      // storage unavailable; server setting still persists the choice
+      // storage unavailable; saved settings still persist the choice
     }
   }, [lang]);
 
@@ -151,23 +225,6 @@ export function App() {
     window.addEventListener("topox:data-changed", onDataChanged);
     return () => window.removeEventListener("topox:data-changed", onDataChanged);
   }, [stateQuery.refetch]);
-
-  const saveLang = useMutation({
-    mutationFn: (next: Lang) => {
-      const settings = stateQuery.data?.settings;
-      return api.saveSettings({
-        coordDecimals: settings?.coordDecimals ?? 3,
-        angleUnit: settings?.angleUnit ?? "dms",
-        language: next,
-      });
-    },
-    onSuccess: () => void stateQuery.refetch(),
-    onError: () => {},
-  });
-  const changeLang = (next: Lang) => {
-    setLang(next);
-    saveLang.mutate(next);
-  };
 
   const t = (text: string) => translate(lang, text);
   // Cached-first boot: show the app from the on-device copy while the

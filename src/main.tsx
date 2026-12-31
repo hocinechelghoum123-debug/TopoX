@@ -6,6 +6,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Component, StrictMode, Suspense, lazy, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import {
+  initialLang, loadDictionary, LANG_STORAGE_KEY,
+} from "./i18n-data";
 import { captureInstallPrompt, registerServiceWorker } from "./pwa";
 import "./theme.css";
 
@@ -29,11 +32,11 @@ class BootErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   }
   override render() {
     if (!this.state.failed) return this.props.children;
-    let lang = "ar";
+    let lang: string = initialLang(null);
     try {
-      lang = window.localStorage.getItem("massahi-lang") ?? "ar";
+      lang = initialLang(window.localStorage.getItem(LANG_STORAGE_KEY));
     } catch {
-      // storage unavailable; Arabic default
+      // storage unavailable; French default
     }
     const text = lang === "fr"
       ? { title: "TOPOX a rencontré un problème au démarrage.", retry: "Recharger" }
@@ -76,6 +79,7 @@ const rootEl = document.getElementById("root");
 if (!rootEl) {
   throw new Error("missing root element");
 }
+const root: HTMLElement = rootEl;
 
 // Marketing landing page at /landing: lazy chunk (precached by the
 // service worker, so it also opens offline) and no app state loading,
@@ -85,18 +89,44 @@ const Landing = lazy(() =>
 const isLanding = window.location.pathname === "/landing"
   || window.location.pathname === "/landing/";
 
-createRoot(rootEl).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <BootErrorBoundary>
-        {isLanding ? (
-          <Suspense fallback={null}>
-            <Landing />
-          </Suspense>
-        ) : (
-          <App />
-        )}
-      </BootErrorBoundary>
-    </QueryClientProvider>
-  </StrictMode>,
-);
+function mount() {
+  createRoot(root).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <BootErrorBoundary>
+          {isLanding ? (
+            <Suspense fallback={null}>
+              <Landing />
+            </Suspense>
+          ) : (
+            <App />
+          )}
+        </BootErrorBoundary>
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+}
+
+// French is the first-open language: preload its dictionary (or the
+// stored choice's) before first render so the app never flashes the
+// Arabic source strings. The landing copy is inline and needs no
+// dictionary. A slow chunk must not block boot forever: after 5s we
+// mount anyway and LangProvider re-renders when it lands (the splash
+// in index.html is French meanwhile).
+async function boot() {
+  if (!isLanding) {
+    let lang = initialLang(null);
+    try {
+      lang = initialLang(window.localStorage.getItem(LANG_STORAGE_KEY));
+    } catch {
+      // storage unavailable; French default
+    }
+    await Promise.race([
+      loadDictionary(lang),
+      new Promise((resolve) => { window.setTimeout(resolve, 5000); }),
+    ]);
+  }
+  mount();
+}
+
+void boot();

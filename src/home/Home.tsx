@@ -246,12 +246,12 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         <div
           role="group"
           aria-label={t("لغة الواجهة")}
-          className="mt-4 flex w-full max-w-xs items-center gap-1 rounded-full bg-[var(--surface)] p-1 shadow-sm ring-1 ring-[var(--border)]"
+          className="mt-4 flex w-full max-w-sm items-center gap-1 rounded-full bg-[var(--surface)] p-1 shadow-sm ring-1 ring-[var(--border)]"
         >
           {([
-            { code: "ar", label: "عربي" },
-            { code: "fr", label: "FR" },
-            { code: "en", label: "EN" },
+            { code: "fr", label: "Français" },
+            { code: "ar", label: "العربية" },
+            { code: "en", label: "English" },
           ] as { code: Lang; label: string }[]).map((option) => (
             <button
               key={option.code}

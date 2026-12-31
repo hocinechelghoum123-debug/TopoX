@@ -98,8 +98,10 @@ describe("platform positioning", () => {
     expect(landing).toContain('heroTitleA: "One Platform."');
     expect(landing).toContain("All Surveying Solutions.");
     expect(home).toContain("منصة واحدة. كل حلول المساحة.");
-    expect(indexHtml).toContain("منصة واحدة. كل حلول المساحة.");
-    expect(indexHtml).toContain("33 حاسبة");
+    // First-open meta is French (default language); the Arabic
+    // tagline stays on the Arabic landing/home surfaces.
+    expect(indexHtml).toContain("Une plateforme. Toutes les solutions topographiques.");
+    expect(indexHtml).toContain("33 calculs topo");
     // Not positioned as a mere drawing/calculation phone tool.
     expect(landing).not.toContain("Your drawings and calculations with you");
     expect(landing).not.toContain("Vos plans et calculs avec vous");

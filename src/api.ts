@@ -1072,7 +1072,7 @@ export const api = {
   async saveSettings(args: {
     coordDecimals: number;
     angleUnit: "dms" | "decimal" | "grad";
-    language: "ar" | "fr" | "en";
+    language: "fr" | "ar" | "en";
   }) {
     const db = store();
     db.settings.coordDecimals = Math.min(6, Math.max(0, Math.round(args.coordDecimals)));
@@ -1404,8 +1404,10 @@ export const api = {
     db.settings.coordDecimals = Math.min(6, Math.max(0, Math.round(num(s.coordDecimals, 3))));
     db.settings.angleUnit = (["dms", "decimal", "grad"].includes(str(s.angleUnit))
       ? str(s.angleUnit) : "dms") as "dms" | "decimal" | "grad";
-    db.settings.language = (["fr", "en"].includes(str(s.language))
-      ? str(s.language) : "ar") as "ar" | "fr" | "en";
+    // A backup's language is a saved choice and is preserved; a
+    // backup without one must not override the current choice.
+    db.settings.language = (["fr", "ar", "en"].includes(str(s.language))
+      ? str(s.language) : db.settings.language) as "fr" | "ar" | "en";
     db.settings.prefs = (s.prefs && typeof s.prefs === "object"
       ? s.prefs : {}) as Record<string, unknown>;
     db.settings.companyName = str(s.companyName);

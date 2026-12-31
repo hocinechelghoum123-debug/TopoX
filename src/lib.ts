@@ -261,7 +261,7 @@ export function fmt(n: number, decimals = 3): string {
 }
 
 /** Currency in Algerian dinars, grouped per interface locale. */
-export function fmtDA(n: number, lang: Lang = "ar"): string {
+export function fmtDA(n: number, lang: Lang = "fr"): string {
   const locale = lang === "fr" ? "fr-DZ" : lang === "en" ? "en-GB" : "en-US";
   const amount = n.toLocaleString(locale, { maximumFractionDigits: 2 });
   return `${localizeDigits(amount)} ${lang === "ar" ? "دج" : "DA"}`;

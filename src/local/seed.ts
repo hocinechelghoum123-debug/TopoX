@@ -154,7 +154,10 @@ export function seedStore(): Store {
     siteNotes: [],
     expenses: [],
     settings: {
-      coordDecimals: 3, angleUnit: "dms", language: "ar",
+      coordDecimals: 3, angleUnit: "dms",
+      // French first on a new device; existing devices keep their
+      // saved language (this seed only runs on first run).
+      language: "fr",
       prefs: {}, lastBackupAt: null,
       companyName: "", companyLogoBlobKey: null,
       // New visitors start on the free plan (previewMode on): free

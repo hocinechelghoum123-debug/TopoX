@@ -1,10 +1,10 @@
 {
   "name": "TOPOX · مسّاحي",
   "short_name": "TOPOX",
-  "description": "منصة واحدة. كل حلول المساحة. تعمل دون اتصال في الميدان.",
+  "description": "Une plateforme. Toutes les solutions topographiques. Fonctionne hors ligne sur le terrain.",
   "id": "/",
-  "lang": "ar",
-  "dir": "rtl",
+  "lang": "fr",
+  "dir": "ltr",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -47,9 +47,9 @@
   ],
   "shortcuts": [
     {
-      "name": "قارئ DWG / DXF",
+      "name": "Lecteur DWG / DXF",
       "short_name": "DWG",
-      "description": "افتح مخطط DWG أو DXF دون إنترنت",
+      "description": "Ouvrir un plan DWG ou DXF sans internet",
       "url": "/#/dxf",
       "icons": [
         {
@@ -60,9 +60,9 @@
       ]
     },
     {
-      "name": "الرفع الميداني GPS",
+      "name": "Levé GPS terrain",
       "short_name": "GPS",
-      "description": "التقط نقاط GPS في الميدان",
+      "description": "Enregistrer des points GPS sur le terrain",
       "url": "/#/field",
       "icons": [
         {
@@ -73,9 +73,9 @@
       ]
     },
     {
-      "name": "المشاريع",
-      "short_name": "المشاريع",
-      "description": "مشاريعك المحفوظة على الجهاز",
+      "name": "Projets",
+      "short_name": "Projets",
+      "description": "Vos projets conservés sur l'appareil",
       "url": "/#/projects",
       "icons": [
         {

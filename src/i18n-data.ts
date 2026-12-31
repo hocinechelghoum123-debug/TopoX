@@ -8,22 +8,53 @@
 // New code should prefer tk(key, params) with a dictionary key and
 // {placeholder} interpolation; t() remains for the existing call sites.
 
-export type Lang = "ar" | "fr" | "en";
+export type Lang = "fr" | "ar" | "en";
 
+/** First-open language for a new visitor/device (Hocine, 2026-12-31). */
+export const DEFAULT_LANG: Lang = "fr";
+
+/** Selector order everywhere: Français, العربية, English. RTL is Arabic only. */
 export const LANGUAGES: { code: Lang; label: string; dir: "rtl" | "ltr" }[] = [
-  { code: "ar", label: "العربية", dir: "rtl" },
   { code: "fr", label: "Français", dir: "ltr" },
+  { code: "ar", label: "العربية", dir: "rtl" },
   { code: "en", label: "English", dir: "ltr" },
 ];
 
+export const LANG_STORAGE_KEY = "massahi-lang";
+/** Set only when the user taps a language; defaults never set it. */
+export const LANG_EXPLICIT_KEY = "massahi-lang-explicit";
+
 export function isLang(value: unknown): value is Lang {
-  return value === "ar" || value === "fr" || value === "en";
+  return value === "fr" || value === "ar" || value === "en";
+}
+
+/** Stored choice if there is one, otherwise the French first-open default. */
+export function initialLang(stored: unknown): Lang {
+  return isLang(stored) ? stored : DEFAULT_LANG;
+}
+
+/**
+ * Which language wins on app open. An explicit tap (landing, home or
+ * Settings) is never overridden by a seeded/stored default; without an
+ * explicit tap, the saved on-device settings language is preserved;
+ * a brand-new device gets French.
+ */
+export function resolveLang(input: {
+  stored: unknown;
+  explicit: boolean;
+  saved: unknown;
+}): Lang {
+  if (input.explicit && isLang(input.stored)) return input.stored;
+  if (isLang(input.saved)) return input.saved;
+  return initialLang(input.stored);
 }
 
 
 // French/English dictionaries live in lazy chunks (i18n-fr.ts /
-// i18n-en.ts, ~200 KB together): Arabic is the source language, so
-// the default UI never downloads or parses them. They are precached
+// i18n-en.ts, ~200 KB together): Arabic is the source-string language,
+// so an Arabic UI never downloads or parses them, while main.tsx
+// preloads the French (default) or English chunk before first render
+// so a first open is French, not an Arabic flash. They are precached
 // by the service worker, so switching language offline still works;
 // until a dictionary arrives translate() falls back to the Arabic
 // source string and LangProvider re-renders when it lands.

@@ -1,5 +1,5 @@
-// TOPOX marketing landing page (/landing). Arabic RTL primary, with a
-// FR/EN toggle. Self-contained copy (no app dictionary) so marketing
+// TOPOX marketing landing page (/landing). French first for a new
+// visitor, then العربية (RTL) and English, in that selector order. Self-contained copy (no app dictionary) so marketing
 // text never leaks into the product UI strings. App visuals are
 // original CSS/SVG mockups; the solution card and field gallery use real total-station
 // photographs by HR Surveyors / Cvstr via Wikimedia Commons under
@@ -16,7 +16,9 @@ import { RippleCta } from "../animata/RippleCta";
 import { FlowNumber } from "../motion/FlowNumber";
 import { Reveal } from "../motion/Reveal";
 import { TopoxLogo } from "../brand/Logo";
-import type { Lang } from "../i18n";
+import {
+  initialLang, LANG_EXPLICIT_KEY, LANG_STORAGE_KEY, type Lang,
+} from "../i18n";
 import { CALCULATOR_COUNT, PRICING } from "../pricing";
 
 const grouped = (n: number, sep: string) =>
@@ -110,7 +112,7 @@ const COPY: Record<Lang, Copy> = {
     ctaFeatures: "اكتشف المزايا",
     heroNote: "تجربة Pro كاملة لمدة 7 أيام. بياناتك تبقى محفوظة على جهازك.",
     offlineBadge: "يعمل دون إنترنت",
-    trust: ["يعمل دون تغطية", "عربي · Français · English", "بياناتك على جهازك", "يُثبّت على الشاشة الرئيسية"],
+    trust: ["يعمل دون تغطية", "Français · العربية · English", "بياناتك على جهازك", "يُثبّت على الشاشة الرئيسية"],
     problemKicker: "المشكلة",
     problemTitle: "في مناطق العمل الطبوغرافي، الشبكة لا تأتي معك",
     problems: [
@@ -169,7 +171,7 @@ const COPY: Record<Lang, Copy> = {
       },
       {
         title: "ثلاث لغات",
-        body: "واجهة عربية كاملة باتجاه RTL، مع الفرنسية والإنجليزية بمصطلحات مساحة صحيحة، وبياناتك لا تُترجم أبداً.",
+        body: "الفرنسية أولاً، ثم واجهة عربية كاملة باتجاه RTL، والإنجليزية — بمصطلحات مساحة صحيحة، وبياناتك لا تُترجم أبداً.",
       },
     ],
     showcaseTitle: "شاشات من قلب العمل",
@@ -266,7 +268,7 @@ const COPY: Record<Lang, Copy> = {
       },
       {
         q: "ما اللغات المتوفرة؟",
-        a: "العربية باتجاه RTL كامل، والفرنسية، والإنجليزية. بدّل اللغة من الصفحة الرئيسية أو الإعدادات، وبياناتك ومشاريعك لا تتغير.",
+        a: "الفرنسية أولاً، ثم العربية باتجاه RTL كامل، والإنجليزية. بدّل اللغة من الصفحة الرئيسية أو الإعدادات، وبياناتك ومشاريعك لا تتغير.",
       },
       {
         q: "ماذا يحدث بعد انتهاء التجربة؟",
@@ -296,7 +298,7 @@ const COPY: Record<Lang, Copy> = {
     ctaFeatures: "Découvrir les fonctions",
     heroNote: "Essai Pro complet de 7 jours. Vos données restent sur votre appareil.",
     offlineBadge: "Fonctionne hors ligne",
-    trust: ["Sans couverture réseau", "عربي · Français · English", "Données sur votre appareil", "S'installe sur l'écran d'accueil"],
+    trust: ["Sans couverture réseau", "Français · العربية · English", "Données sur votre appareil", "S'installe sur l'écran d'accueil"],
     problemKicker: "Le problème",
     problemTitle: "Sur les zones de travaux topographiques, le réseau ne vous suit pas",
     problems: [
@@ -355,7 +357,7 @@ const COPY: Record<Lang, Copy> = {
       },
       {
         title: "Trois langues",
-        body: "Interface arabe complète en RTL, français et anglais avec les bons termes topo, et vos données ne sont jamais traduites.",
+        body: "Français d'abord, puis arabe complet en RTL et anglais, avec les bons termes topo, et vos données ne sont jamais traduites.",
       },
     ],
     showcaseTitle: "Des écrans du vrai travail",
@@ -452,7 +454,7 @@ const COPY: Record<Lang, Copy> = {
       },
       {
         q: "Quelles langues sont disponibles ?",
-        a: "L'arabe en RTL complet, le français et l'anglais. Changez de langue depuis l'accueil ou les paramètres, vos données et projets ne changent pas.",
+        a: "Le français d'abord, puis l'arabe en RTL complet et l'anglais. Changez de langue depuis l'accueil ou les paramètres, vos données et projets ne changent pas.",
       },
       {
         q: "Que se passe-t-il après l'essai ?",
@@ -482,7 +484,7 @@ const COPY: Record<Lang, Copy> = {
     ctaFeatures: "Explore features",
     heroNote: "Full Pro trial for 7 days. Your data stays on your device.",
     offlineBadge: "Works offline",
-    trust: ["Works with no coverage", "عربي · Français · English", "Data on your device", "Installs to home screen"],
+    trust: ["Works with no coverage", "Français · العربية · English", "Data on your device", "Installs to home screen"],
     problemKicker: "The problem",
     problemTitle: "Where surveying work happens, the network doesn't follow",
     problems: [
@@ -541,7 +543,7 @@ const COPY: Record<Lang, Copy> = {
       },
       {
         title: "Three languages",
-        body: "Full Arabic RTL interface, plus French and English with correct surveying terms, and your data is never translated.",
+        body: "French first, then a full Arabic RTL interface and English, with correct surveying terms, and your data is never translated.",
       },
     ],
     showcaseTitle: "Screens from real work",
@@ -638,7 +640,7 @@ const COPY: Record<Lang, Copy> = {
       },
       {
         q: "Which languages are available?",
-        a: "Arabic with full RTL, French, and English. Switch language from home or Settings; your data and projects do not change.",
+        a: "French first, then Arabic with full RTL, and English. Switch language from home or Settings; your data and projects do not change.",
       },
       {
         q: "What happens after the trial ends?",
@@ -849,22 +851,33 @@ function CtaButton({ children, href = "/" }: { children: ReactNode; href?: strin
 }
 
 export function Landing() {
+  // French first for a new visitor; a stored choice is preserved.
   const [lang, setLang] = useState<Lang>(() => {
     try {
-      const stored = window.localStorage.getItem("massahi-lang");
-      return stored === "fr" || stored === "en" ? stored : "ar";
+      return initialLang(window.localStorage.getItem(LANG_STORAGE_KEY));
     } catch {
-      return "ar";
+      return initialLang(null);
     }
   });
   const copy = COPY[lang];
+  // Only a tap is an explicit choice: it must survive into the app
+  // and never be overridden by the app's seeded default language.
+  const chooseLang = (next: Lang) => {
+    setLang(next);
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, next);
+      window.localStorage.setItem(LANG_EXPLICIT_KEY, "1");
+    } catch {
+      // storage unavailable; language still applies to this page
+    }
+  };
 
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = copy.dir;
     document.title = copy.title;
     try {
-      window.localStorage.setItem("massahi-lang", lang);
+      window.localStorage.setItem(LANG_STORAGE_KEY, lang);
     } catch {
       // storage unavailable; language still applies to this page
     }
@@ -894,16 +907,16 @@ export function Landing() {
           <div className="ms-auto flex items-center gap-2 md:ms-0">
             <div role="group" aria-label="Language" className="flex items-center gap-0.5 rounded-full bg-[#0b5d3b] p-1">
               {([
-                { code: "ar", label: "عربي" },
-                { code: "fr", label: "FR" },
-                { code: "en", label: "EN" },
+                { code: "fr", label: "Français" },
+                { code: "ar", label: "العربية" },
+                { code: "en", label: "English" },
               ] as { code: Lang; label: string }[]).map((option) => (
                 <button
                   key={option.code}
                   type="button"
-                  onClick={() => setLang(option.code)}
+                  onClick={() => chooseLang(option.code)}
                   aria-pressed={lang === option.code}
-                  className={`flex h-9 min-w-11 items-center justify-center rounded-full px-2.5 text-sm font-extrabold active:scale-95 ${
+                  className={`flex h-9 min-w-11 items-center justify-center rounded-full px-2.5 text-[13px] font-extrabold active:scale-95 ${
                     lang === option.code ? "bg-[#f5c400] text-[#1a2b12]" : "text-[#f5c400]"
                   }`}
                 >
@@ -986,7 +999,7 @@ export function Landing() {
             <dl className="mt-7 grid max-w-md grid-cols-3 gap-2 max-lg:mx-auto">
               {[
                 { value: String(CALCULATOR_COUNT), label: lang === "fr" ? "calculs topo" : lang === "en" ? "survey calculators" : "حاسبة مساحة" },
-                { value: "3", label: lang === "fr" ? "langues AR·FR·EN" : lang === "en" ? "languages AR·FR·EN" : "لغات عربي·FR·EN" },
+                { value: "3", label: lang === "fr" ? "langues FR·AR·EN" : lang === "en" ? "languages FR·AR·EN" : "لغات FR·عربي·EN" },
                 { value: String(PRICING.trialDays), label: lang === "fr" ? "jours d'essai Pro" : lang === "en" ? "days Pro trial" : "أيام تجربة Pro" },
               ].map((stat) => (
                 <div key={stat.label} className="rounded-2xl bg-white/10 px-2 py-3 text-center ring-1 ring-white/20 backdrop-blur">

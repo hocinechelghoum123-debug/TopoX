@@ -736,8 +736,8 @@ export function SettingsScreen({
             value={lang}
             onChange={(v) => onChangeLang(v)}
             options={[
-              { value: "ar", label: "العربية" },
               { value: "fr", label: "Français" },
+              { value: "ar", label: "العربية" },
               { value: "en", label: "English" },
             ]}
           />

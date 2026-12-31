@@ -11,7 +11,10 @@ import {
   dictionaryLoaded, loadDictionary, translate, translateKey, type Lang,
 } from "./i18n-data";
 
-export { translate, translateKey, isLang, LANGUAGES } from "./i18n-data";
+export {
+  translate, translateKey, isLang, LANGUAGES, DEFAULT_LANG, initialLang,
+  resolveLang, LANG_STORAGE_KEY, LANG_EXPLICIT_KEY,
+} from "./i18n-data";
 export type { Lang } from "./i18n-data";
 
 interface LangValue {
@@ -23,8 +26,8 @@ interface LangValue {
 }
 
 const LangContext = createContext<LangValue>({
-  lang: "ar",
-  dir: "rtl",
+  lang: "fr",
+  dir: "ltr",
   t: (text) => text,
   tk: (key) => key,
 });

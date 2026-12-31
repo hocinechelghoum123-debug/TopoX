@@ -118,7 +118,7 @@ export interface SiteNoteRow {
 export interface SettingsRow {
   coordDecimals: number;
   angleUnit: "dms" | "decimal" | "grad";
-  language: "ar" | "fr" | "en";
+  language: "fr" | "ar" | "en";
   prefs: Record<string, unknown>;
   lastBackupAt: string | null;
   companyName: string;
