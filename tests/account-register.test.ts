@@ -90,7 +90,7 @@ describe("local registration profile", () => {
     // Subscription status below account: trial, price, expiry, manage.
     expect(settings.indexOf("حساب ضيف")).toBeLessThan(settings.indexOf("حالة الاشتراك"));
     expect(settings).toContain('L("حالة الاشتراك", "État de l\'abonnement", "Subscription status")');
-    expect(settings).toContain("500 DA");
+    expect(settings).toContain("PRICING.proMonthlyDA"); // canonical 500 DA/month (src/pricing.ts)
     expect(settings).toContain("sub.trialEndsAt");
     expect(settings).toContain('L("إدارة الاشتراك", "Gérer l\'abonnement", "Manage subscription")');
     expect(settings).toContain("onClick={onSubscription}");

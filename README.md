@@ -16,8 +16,13 @@ Arabic (RTL) / French / English. Data is stored on-device
 npm install
 npm run dev      # http://localhost:5173
 npm run build    # typecheck + production build into dist/
-bun test         # 108 golden tests
+bun test         # golden tests
 ```
+
+Pricing (test prices, simulation only — payment not activated):
+7-day Pro trial, then Pro 500 DA/month or 4,000 DA/year;
+Business 1,500 DA/user/month or 12,000 DA/user/year.
+Canonical source: `src/pricing.ts`.
 
 Deploy: push to GitHub, import the repo in Vercel (framework: Vite,
 build: `npm run build`, output: `dist`, no environment variables).

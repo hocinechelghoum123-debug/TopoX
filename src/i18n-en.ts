@@ -10,7 +10,6 @@ const EN_BASE: Record<string, string> = {
   "وصول سريع": "Quick access",
   "مشاريع حديثة": "Recent projects",
   "مساء الخير": "Good evening",
-  "يا حسين": "Hocine",
   "المدية": "Médéa",
   "مسّاحي": "TopoPro",
   "حقيبة المساح": "Survey calculators",
@@ -23,7 +22,6 @@ const EN_BASE: Record<string, string> = {
   "المخزون ومواعيد المعايرة": "Inventory and calibration dates",
   "قراءة DXF": "Read a DXF",
   "مخططات AutoCAD وCovadis": "AutoCAD and Covadis drawings",
-  "مشاريعك ومخططاتك في مكان واحد": "Your projects and drawings in one place",
   "المساعدة": "Help",
   "إحداثيات · منسوب · زاوية": "Coordinates · Level · Angle",
   "ملاحظاتك ومهامك في مكان واحد": "Your notes and tasks in one place",
@@ -31,7 +29,7 @@ const EN_BASE: Record<string, string> = {
   "المعايرة والسجل والتنبيهات": "Calibration, register and alerts",
   "كيف تستعمل مسّاحي؟": "How do you use TopoPro?",
   "ابدأ بمشروع جديد، أضف نقاط الرفع E/N/Z، ثم صدّرها CSV أو DXF.": "Create a project, add the surveyed E/N/Z points, then export them as CSV or DXF.",
-  "14 حاسبة طبوغرافية: مسافة واتجاه، تقاطعات، محطة حرة، Bowditch، غرس، منحنيات وUTM. النتائج تُحفظ في التقارير.": "14 topographic calculators: distance and bearing, intersections, free station, Bowditch, setting out, curves and UTM. Results are saved to Reports.",
+  "33 حاسبة طبوغرافية: مسافة واتجاه، تقاطعات، محطة حرة، Bowditch، غرس، منحنيات وUTM. النتائج تُحفظ في التقارير.": "33 topographic calculators: distance and bearing, intersections, free station, Bowditch, setting out, curves and UTM. Results are saved to Reports.",
   "افتح ملف DXF من AutoCAD أو Covadis: معاينة وطبقات وقياس على المخطط واستخراج النقاط إلى مشروع.": "Open a DXF from AutoCAD or Covadis: preview, layers, measuring on the drawing and extracting points into a project.",
   "ملاحظات ميدانية ومهامك اليومية مرتبطة بمشاريعك.": "Field notes and daily tasks linked to your projects.",
   "بنود × أسعار بالدينار مع المجاميع، وجرد الأجهزة مع تنبيه مواعيد المعايرة.": "Items × prices in dinars with totals, and an equipment inventory with calibration-date alerts.",
@@ -515,7 +513,6 @@ const EN_BASE: Record<string, string> = {
   "مجاني": "Free",
   "متوفر": "Included",
   "غير متوفر": "Not included",
-  "الحاسبات الطبوغرافية الست": "The 6 topographic calculators",
   "المشاريع والنقاط": "Projects and points",
   "مشروع واحد": "1 project",
   "غير محدودة": "Unlimited",
@@ -563,7 +560,6 @@ const EN_BASE: Record<string, string> = {
   "فعّل Pro": "Activate Pro",
   "الخطة المجانية (معاينة): مشروع واحد جديد، ومشاريعك الحالية كلها تبقى متاحة.": "Free plan (preview): one new project, and all your current projects stay accessible.",
   "تنزيل التقرير": "Download report",
-  "الحاسبات الطبوغرافية (14 حاسبة)": "The 14 topographic calculators",
   "تصدير النقاط DXF": "Export points as DXF",
   "تقاطع اتجاه × اتجاه": "Bearing × bearing intersection",
   "محطتان واتجاهان ← نقطة — Intersection": "Two stations and two bearings → a point",
@@ -1206,9 +1202,9 @@ export const EN: Record<string, string> = {
   "إضافة صورة / ملف": "Add photo / file",
   "إضافة مرفق إلى المشروع": "Add an attachment to the project",
   "جارٍ الرفع…": "Uploading…",
-  "صور الموقع والمخططات والمستندات تُحفظ داخل التطبيق (الحد 8 MB للملف، والصور تُصغّر تلقائياً).": "Site photos, plans and documents are stored in the app (8 MB per file, photos are shrunk automatically).",
+  "صور الموقع والمخططات والمستندات تُحفظ على هاتفك داخل التطبيق (حد الأمان 100 MB للملف حسب مساحة جهازك، والصور تُصغّر تلقائياً، ولا يُرفع شيء إلى خادم).": "Site photos, plans and documents are stored on your phone inside the app (100 MB per-file safety ceiling, device space permitting; photos are shrunk automatically; nothing is uploaded to a server).",
   "لا مرفقات بعد. أضف صورة للموقع أو مخططاً أو مستنداً لهذا المشروع.": "No attachments yet. Add a site photo, plan or document for this project.",
-  "تعذّر رفع المرفق. تحقق من الاتصال وحجم الملف (الحد 8 MB) ثم حاول مرة أخرى.": "Attachment upload failed. Check the connection and file size (8 MB max), then try again.",
+  "تعذّر حفظ المرفق على هاتفك. تحقق من مساحة الجهاز وحجم الملف (حد الأمان 100 MB) ثم حاول مرة أخرى.": "Could not save the attachment on your phone. Check device space and file size (100 MB safety ceiling), then try again.",
   "تعذّر حذف المرفق، حاول مرة أخرى.": "Could not delete the attachment, try again.",
   "فتح مرفق": "Open attachment",
   "حذف مرفق": "Delete attachment",
@@ -1245,12 +1241,11 @@ export const EN: Record<string, string> = {
   "رفع ملف إلى المكتبة": "Upload a file to the library",
   "تنزيل الملف": "Download file",
   "تنزيل ملف": "Download file",
-  "الملفات المرفوعة تُحفظ داخل التطبيق ويمكن تنزيلها في أي وقت (الحد 8 MB للملف).": "Uploaded files are stored in the app and can be downloaded any time (8 MB per file).",
   "ارفع ملفاً حقيقياً (DXF، PDF، صورة…) أو أضف سجلاً برابط خارجي.": "Upload a real file (DXF, PDF, photo…) or add a record with an external link.",
-  "تعذّر رفع الملف. تحقق من الاتصال وحجم الملف (الحد 8 MB) ثم حاول مرة أخرى.": "File upload failed. Check the connection and file size (8 MB max), then try again.",
+  "تعذّر حفظ الملف على هاتفك. تحقق من مساحة الجهاز وحجم الملف (حد الأمان 100 MB) ثم حاول مرة أخرى.": "Could not save the file on your phone. Check device space and file size (100 MB safety ceiling), then try again.",
   "حُوّل الملف على جهازك وفُتح مباشرة في القارئ. نزّل نسخة DXF أو احفظ الملف نفسه في المكتبة.": "The file was converted on your device and opened directly in the reader. Download the DXF or save the file itself to the library.",
   "في المشاريع والعملاء والملاحظات والمعدات والمكتبة والتقارير": "Across projects, clients, notes, equipment, library and reports",
-  "الملف كبير جداً (الحد 8 MB). صغّر الصورة أو قسّم الملف ثم حاول مرة أخرى.": "File too large (8 MB max). Shrink the photo or split the file, then try again.",
+  "الملف أكبر من حد الأمان (100 MB للملف). قسّم الملف أو احفظه في ملفات هاتفك مباشرة.": "File is over the 100 MB per-file safety ceiling. Split it or save it directly in your phone files.",
   "الملف فارغ.": "The file is empty.",
   // Large DWG/DXF handling (100 MB limit, >50 MB warning, progress)
   "يدعم DXF نصياً (ASCII) وDWG من R13 إلى 2018 حتى 100 MB: بلوكات، منحنيات، تظليل، أبعاد، نصوص ونقاط. التحويل على جهازك فقط.":
@@ -1280,8 +1275,8 @@ export const EN: Record<string, string> = {
     "Large file: showing the first {shown} of {total} entities to protect performance, but points and the layer summary are extracted from the whole file.",
   "جُمعت أول {cap} نقطة فقط؛ بقي {rest} نقطة لم تُجمع.":
     "Only the first {cap} points were collected; {rest} points were not.",
-  "نسخة DXF المحوّلة {size} MB — أكبر من حد المكتبة (8 MB). نزّلها بزر «تنزيل DXF» بدلاً من حفظها هنا.":
-    "The converted DXF is {size} MB — larger than the library limit (8 MB). Download it with the Download DXF button instead of saving it here.",  // Silent-blank DWG fix: engine status + display diagnostic
+  "نسخة DXF المحوّلة {size} MB — أكبر من حد الأمان للمكتبة (100 MB). نزّلها بزر «تنزيل DXF» إلى ملفات هاتفك بدلاً من حفظها هنا.":
+    "The converted DXF is {size} MB — larger than the library safety ceiling (100 MB). Download it with the Download DXF button to your phone files instead of saving it here.",  // Silent-blank DWG fix: engine status + display diagnostic
   "طال تحويل هذا الملف أكثر من اللازم فأُوقف. جرّب تصغيره في AutoCAD أو Covadis (PURGE ثم AUDIT) أو حفظه بصيغة DXF، ثم حاول مرة أخرى.": "Converting this file took too long and was stopped. Shrink it in AutoCAD or Covadis (PURGE then AUDIT) or save it as DXF, then try again.",
   "حدث خطأ غير متوقع أثناء فتح الملف. حاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis.": "An unexpected error occurred while opening the file. Try again, or save the file as DXF from AutoCAD or Covadis.",
   "محرّك تحويل DWG جاهز": "DWG conversion engine ready",

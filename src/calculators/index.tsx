@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { useT, type Lang } from "../i18n";
 import { CALC_LABELS, convertLength, fmt, mergePrefs, num, type State } from "../lib";
-import { Card, ScreenHeader } from "../ui";
+import { Card, ExampleBadge, ScreenHeader } from "../ui";
 import { SurveyGlyph, type SurveyGlyphKind } from "../HomeArt";
 import { SaveBar, useSaveCalc } from "./shared";
 import { AngleCalc, AreaCalc, DistanceBearingCalc, LevelCalc, PointFromCalc, SlopeCalc } from "./basic";
@@ -95,24 +95,28 @@ export function CalculatorList({ state, onOpen, onBack, onOpenTool }: {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? L("صباح الخير يا مسّاح", "Bonjour, géomètre", "Good morning, surveyor")
     : L("مساء الخير يا مسّاح", "Bonsoir, géomètre", "Good evening, surveyor");
+  const realCalcs = useMemo(
+    () => state.calculations.filter((c) => !c.isExample),
+    [state.calculations],
+  );
   const { streak, todayCount, level } = useMemo(() => {
-    const days = new Set(state.calculations.map((c) => String(c.createdAt).slice(0, 10)));
+    const days = new Set(realCalcs.map((c) => String(c.createdAt).slice(0, 10)));
     let s = 0; const d = new Date();
     if (!days.has(d.toISOString().slice(0, 10))) d.setDate(d.getDate() - 1);
     while (days.has(d.toISOString().slice(0, 10))) { s++; d.setDate(d.getDate() - 1); }
     const today = new Date().toISOString().slice(0, 10);
-    const total = state.calculations.length;
+    const total = realCalcs.length;
     return { streak: s,
-      todayCount: state.calculations.filter((c) => String(c.createdAt).startsWith(today)).length,
+      todayCount: realCalcs.filter((c) => String(c.createdAt).startsWith(today)).length,
       level: total >= 50 ? L("خبير", "Expert", "Expert") : total >= 15 ? L("متمرس", "Confirmé", "Experienced")
         : L("مبتدئ", "Débutant", "Beginner") };
-  }, [state.calculations]);
+  }, [realCalcs]);
   const mostUsed = useMemo(() => {
     const counts = usageCounts();
     return (Object.entries(counts) as [CalcType, number][])
       .sort((a, b) => b[1] - a[1]).slice(0, 5).map(([type]) => type);
   }, []);
-  const recent = state.calculations.slice(0, 3);
+  const recent = realCalcs.slice(0, 3);
   const totalTools = BASE_CALCS.length + Object.keys(EXTRA_SPECS).length;
 
   const tile = (type: CalcType) => {
@@ -164,7 +168,7 @@ export function CalculatorList({ state, onOpen, onBack, onOpenTool }: {
               <Flame size={13} aria-hidden /> {num(streak)} {t3(L("يوم متتالٍ", "jours de suite", "day streak"))}
             </span>
             <span className="rounded-full bg-[var(--surface-alt)] px-2.5 py-1 ring-1 ring-[var(--border)]">
-              {t3(level)} · {num(state.calculations.length)} {t3(L("حساب محفوظ", "calculs", "saved calcs"))}
+              {t3(level)} · {num(realCalcs.length)} {t3(L("حساب محفوظ", "calculs", "saved calcs"))}
             </span>
           </p>
         </div>
@@ -176,7 +180,7 @@ export function CalculatorList({ state, onOpen, onBack, onOpenTool }: {
           <div className="flex gap-2 overflow-x-auto pb-1">
             {recent.map((c) => (
               <div key={c.id} className="min-w-44 shrink-0 rounded-[var(--radius)] bg-[var(--surface)] p-3 ring-1 ring-[var(--border)]">
-                <p className="truncate text-sm font-bold">{t(CALC_LABELS[c.type] ?? c.title)}</p>
+                <p className="flex items-center gap-1.5 truncate text-sm font-bold">{t(CALC_LABELS[c.type] ?? c.title)}{c.isExample && <ExampleBadge />}</p>
                 <p className="truncate text-xs text-[var(--dim)]">{c.title}</p>
               </div>
             ))}

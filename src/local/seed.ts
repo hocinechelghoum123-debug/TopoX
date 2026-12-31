@@ -11,52 +11,52 @@ const EXAMPLE_REPORTS: {
   results: Record<string, string | number>;
 }[] = [
   {
-    type: "level-hi", title: "الميزانية HI — مناسيب أرضية",
+    type: "level-hi", title: "مثال: الميزانية HI — مناسيب أرضية",
     inputs: { "منسوب النقطة المرجعية BM1 (m)": 912.35, "قراءة الخلفية BS (m)": 1.428, "قراءة أمامية P1 (m)": 1.105, "قراءة أمامية P2 (m)": 1.642, "قراءة أمامية P3 (m)": 0.987 },
     results: { "ارتفاع الجهاز HI (m)": 913.778, "منسوب P1 (m)": 912.673, "منسوب P2 (m)": 912.136, "منسوب P3 (m)": 912.791 },
   },
   {
-    type: "point-from", title: "نقطة من نقطة — غرس ركن قطعة",
+    type: "point-from", title: "مثال: نقطة من نقطة — غرس ركن قطعة",
     inputs: { "E النقطة المعلومة (m)": 512340.125, "N النقطة المعلومة (m)": 4056789.44, "المسافة (m)": 45.475, "الاتجاه — Gisement": "90°00′00″" },
     results: { "E النقطة الجديدة (m)": 512385.6, "N النقطة الجديدة (m)": 4056789.44 },
   },
   {
-    type: "distance-bearing", title: "المسافة والاتجاه P1 ← P2",
+    type: "distance-bearing", title: "مثال: المسافة والاتجاه P1 ← P2",
     inputs: { "E1 (m)": 512340.125, "N1 (m)": 4056789.44, "E2 (m)": 512385.6, "N2 (m)": 4056789.44 },
     results: { "المسافة الأفقية (m)": 45.475, "الاتجاه (gisement)": "90°00′00″", "ΔE (m)": 45.475, "ΔN (m)": 0 },
   },
   {
-    type: "area", title: "المساحة بالإحداثيات — قطعة مستطيلة",
+    type: "area", title: "مثال: المساحة بالإحداثيات — قطعة مستطيلة",
     inputs: { "عدد النقاط": 4, "P1 (E / N)": "512340.125 / 4056789.440", "P2 (E / N)": "512385.600 / 4056789.440", "P3 (E / N)": "512385.600 / 4056824.900", "P4 (E / N)": "512340.125 / 4056824.900" },
     results: { "المساحة (m²)": 1612.85, "المساحة (آر)": 16.13, "المساحة (هكتار)": 0.1613, "المحيط (m)": 162.87 },
   },
   {
-    type: "setup-check", title: "فحص تمركز المحطة الشاملة",
+    type: "setup-check", title: "مثال: فحص تمركز المحطة الشاملة",
     inputs: { "المحطة": "S1", "نقطة التوجيه الخلفي": "BM1", "ارتفاع الجهاز (m)": 1.512, "ارتفاع العاكس (m)": 1.5, "المسافة المعلومة S1–BM1 (m)": 62.318, "المسافة المقاسة (m)": 62.321 },
     results: { "فرق المسافة (mm)": 3, "فرق الاتجاه (″)": 4, "فرق المنسوب (mm)": 2, "النتيجة": "التمركز صالح — الفروق داخل التسامح" },
   },
   {
-    type: "slope", title: "الميل بين منسوبين — طريق ترابي",
+    type: "slope", title: "مثال: الميل بين منسوبين — طريق ترابي",
     inputs: { "منسوب البداية Z1 (m)": 912.35, "منسوب النهاية Z2 (m)": 914.02, "المسافة الأفقية (m)": 35.46 },
     results: { "فرق المنسوب ΔZ (m)": 1.67, "الميل (%)": 4.71, "زاوية الميل": "2°41′48″", "النسبة": "1 : 21.24" },
   },
   {
-    type: "area-report", title: "تقرير قياس مساحة — قطعة سكنية",
+    type: "area-report", title: "مثال: تقرير قياس مساحة — قطعة سكنية",
     inputs: { "المشروع": "قطعة سكنية — مثال تدريبي", "عدد الأركان": 4, "الضلع الشمالي (m)": 45.475, "الضلع الشرقي (m)": 35.46, "الضلع الجنوبي (m)": 45.475, "الضلع الغربي (m)": 35.46 },
     results: { "المساحة (m²)": 1612.85, "المساحة (آر)": 16.13, "المساحة (هكتار)": 0.1613, "المحيط (m)": 162.87, "طريقة الحساب": "الشريطية (Shoelace) من إحداثيات الأركان" },
   },
   {
-    type: "survey-report", title: "تقرير رفع — موقع سكني",
+    type: "survey-report", title: "مثال: تقرير رفع — موقع سكني",
     inputs: { "المشروع": "رفع موقع سكني — مثال تدريبي", "البلدية / الولاية": "المدية / المدية", "الأداة": "محطة شاملة + GPS RTK", "عدد النقاط المرفوعة": 48, "نقاط الارتكاز": "BM1، BM2" },
     results: { "المساحة المرفوعة (m²)": 1612.85, "دقة الإغلاق": "1 : 12500", "الملفات المسلّمة": "مخطط طبوغرافي PDF + نقاط CSV + DXF", "ملاحظة": "الحدود مؤكدة بحضور الجيران" },
   },
   {
-    type: "quantities-report", title: "كميات بيت سكني — حفر وخرسانة",
+    type: "quantities-report", title: "مثال: كميات بيت سكني — حفر وخرسانة",
     inputs: { "العمل": "بيت سكني — مثال تدريبي", "حفر وتسوية (m³)": 120, "سعر الحفر (دج/m³)": 450, "خرسانة الأساسات (m³)": 18.5, "سعر الخرسانة (دج/m³)": 9500, "نقل الأتربة (رحلة)": 8, "سعر الرحلة (دج)": 6000 },
     results: { "مبلغ الحفر (دج)": 54000, "مبلغ الخرسانة (دج)": 175750, "مبلغ النقل (دج)": 48000, "المجموع (دج)": 277750 },
   },
   {
-    type: "benchmarks", title: "البنش ماركات ونقاط التحكم",
+    type: "benchmarks", title: "مثال: البنش ماركات ونقاط التحكم",
     inputs: { "المشروع": "قطعة سكنية — مثال تدريبي", "النظام المرجعي": "UTM 31N — WGS84" },
     results: {
       "BM1 — E / N / Z": "512340.125 / 4056789.440 / 912.350",
@@ -66,7 +66,7 @@ const EXAMPLE_REPORTS: {
     },
   },
   {
-    type: "site-notes", title: "ملاحظات الموقع — يوم الرفع",
+    type: "site-notes", title: "مثال: ملاحظات الموقع — يوم الرفع",
     inputs: { "التاريخ": "2026-12-23", "الطقس": "صحو، رياح خفيفة", "الحاضرون": "الزبون + جاران" },
     results: {
       "ملاحظة 1": "الحد الشرقي مؤكد بسياج قائم",
@@ -76,7 +76,7 @@ const EXAMPLE_REPORTS: {
     },
   },
   {
-    type: "equipment-receipt", title: "وصل تسليم أجهزة",
+    type: "equipment-receipt", title: "مثال: وصل تسليم أجهزة",
     inputs: { "المسلِّم": "مثال تدريبي", "المستلِم": "مثال تدريبي", "التاريخ": "2026-12-23" },
     results: {
       "محطة شاملة": "1 — مع بطارية وشاحن",
@@ -122,13 +122,13 @@ export function seedStore(): Store {
       { id: 4, projectId: 1, name: "P4", e: 512340.125, n: 4056824.9, z: 913.55, code: null, layer: null, source: null, accuracy: null },
     ],
     notes: [{
-      id: 1, title: "ملاحظة تدريبية",
+      id: 1, title: "مثال: ملاحظة تدريبية",
       body: "هذه ملاحظة مثال. احذفها واكتب ملاحظاتك الميدانية هنا: نقاط الارتكاز، حالة الطقس، أسماء الجيران عند التحديد (bornage).",
       projectId: 1, isExample: true, createdAt: now, updatedAt: now,
     }],
     tasks: [
-      { id: 1, title: "مهمة تدريبية: مراجعة نقاط الارتكاز قبل الخروج", done: false, dueDate: "", projectId: 1, isExample: true, createdAt: now },
-      { id: 2, title: "شحن بطاريات المحطة الشاملة (station totale)", done: true, dueDate: "", projectId: null, isExample: true, createdAt: now },
+      { id: 1, title: "مثال: مهمة تدريبية: مراجعة نقاط الارتكاز قبل الخروج", done: false, dueDate: "", projectId: 1, isExample: true, createdAt: now },
+      { id: 2, title: "مثال: شحن بطاريات المحطة الشاملة (station totale)", done: true, dueDate: "", projectId: null, isExample: true, createdAt: now },
     ],
     calculations,
     jobs: [{
@@ -142,8 +142,8 @@ export function seedStore(): Store {
     equipment: [
       { id: 1, category: "total-station", name: "محطة شاملة (مثال)", model: "Station totale", serial: "EX-001", count: 1, calibrationDue: "2027-03-15", notes: "مثال تدريبي — عدّله بجهازك الحقيقي", isExample: true },
       { id: 2, category: "gps", name: "GPS/GNSS RTK (مثال)", model: "Récepteur GNSS", serial: "EX-002", count: 1, calibrationDue: "", notes: "", isExample: true },
-      { id: 3, category: "prism", name: "عاكس (prisme)", model: "", serial: "", count: 2, calibrationDue: "", notes: "", isExample: true },
-      { id: 4, category: "tripod", name: "حامل ثلاثي (trépied)", model: "", serial: "", count: 2, calibrationDue: "", notes: "", isExample: true },
+      { id: 3, category: "prism", name: "عاكس (prisme) (مثال)", model: "", serial: "", count: 2, calibrationDue: "", notes: "", isExample: true },
+      { id: 4, category: "tripod", name: "حامل ثلاثي (trépied) (مثال)", model: "", serial: "", count: 2, calibrationDue: "", notes: "", isExample: true },
     ],
     library: [
       { id: 1, name: "مثال: مخطط طبوغرافي تدريبي", folder: "examples", kind: "PDF", link: "", sizeLabel: "", blobKey: null, mimeType: null, sizeBytes: null, notesJson: null, isExample: true, deletedAt: null, createdAt: now },
@@ -157,10 +157,12 @@ export function seedStore(): Store {
       coordDecimals: 3, angleUnit: "dms", language: "ar",
       prefs: {}, lastBackupAt: null,
       companyName: "", companyLogoBlobKey: null,
-      // Owner mode by default (previewMode off = full access), same as
-      // the Muse version: the owner is never locked out.
+      // New visitors start on the free plan (previewMode on): free
+      // limits apply, the 7-day Pro trial is one tap away, and no
+      // owner/developer tools are shown. Existing devices keep their
+      // stored settings untouched (the owner keeps full access).
       subscriptionStatus: "free", trialStartedAt: null,
-      subscriptionPlan: "none", previewMode: false,
+      subscriptionPlan: "none", previewMode: true,
     },
     nextId: {
       projects: 2, clients: 1, attachments: 1, projectEvents: 1,

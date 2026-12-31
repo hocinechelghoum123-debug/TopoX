@@ -320,7 +320,7 @@ export function ProjectDetail({ state, id, go }: { state: State; id: number; go:
     onError: (e) => setAttachError(
       e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
         ? t(e.message)
-        : t("تعذّر رفع المرفق. تحقق من الاتصال وحجم الملف (الحد 8 MB) ثم حاول مرة أخرى.")),
+        : t("تعذّر حفظ المرفق على هاتفك. تحقق من مساحة الجهاز وحجم الملف (حد الأمان 100 MB) ثم حاول مرة أخرى.")),
     onSettled: () => setAttaching(false),
   });
   const deleteAttachment = useMutation({
@@ -634,7 +634,7 @@ export function ProjectDetail({ state, id, go }: { state: State; id: number; go:
             </label>
           </div>
           <p data-hint className="mb-3 text-sm text-[var(--dim)]">
-            {t("صور الموقع والمخططات والمستندات تُحفظ داخل التطبيق (الحد 8 MB للملف، والصور تُصغّر تلقائياً).")}
+            {t("صور الموقع والمخططات والمستندات تُحفظ على هاتفك داخل التطبيق (حد الأمان 100 MB للملف حسب مساحة جهازك، والصور تُصغّر تلقائياً، ولا يُرفع شيء إلى خادم).")}
           </p>
           <ErrorText>{attachError}</ErrorText>
           {attachments.length === 0 ? (

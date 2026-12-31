@@ -7,7 +7,7 @@
 import { seedStore } from "./local/seed";
 import {
   blobUrl, decodeUpload, deleteBlob, loadStore, logProjectEvent,
-  nextId, nowIso, putBlob, resyncIds, saveStore, uploadBlobKey,
+  nextId, nowIso, putBlob, resyncIds, safeBlobMimeType, saveStore, uploadBlobKey,
   type SettingsRow, type Store,
 } from "./local/store";
 
@@ -58,14 +58,20 @@ function subscriptionOf(s: SettingsRow): SubscriptionState {
 interface UploadInput {
   name: string;
   mimeType: string;
-  dataBase64: string;
+  /** Direct Blob from a picked file (preferred, no base64 copy). */
+  blob?: Blob;
+  /** Generated files (DXF/PNG text) still arrive base64-encoded. */
+  dataBase64?: string;
   sizeBytes?: number;
 }
 
 async function putUpload(
   prefix: string, upload: UploadInput,
 ): Promise<{ key: string; mimeType: string; name: string; sizeBytes: number }> {
-  const blob = decodeUpload(upload.dataBase64, upload.mimeType);
+  const blob = upload.blob
+    ? new Blob([upload.blob], { type: safeBlobMimeType(upload.mimeType || upload.blob.type) })
+    : decodeUpload(upload.dataBase64 ?? "", upload.mimeType);
+  if (blob.size === 0) throw new Error("الملف فارغ.");
   const key = uploadBlobKey(prefix, upload.name);
   await putBlob(key, blob);
   return { key, mimeType: blob.type, name: upload.name, sizeBytes: blob.size };
@@ -520,6 +526,50 @@ export const api = {
     db.calculations = db.calculations.filter((c) => !ids.has(c.id));
     saveStore();
     return { deleted: before - db.calculations.length };
+  },
+
+  /** Delete ONLY the seeded example rows (isExample) and their
+   *  dependent points/items/attachments. Real user data is never
+   *  touched; example data is never re-seeded after first run. */
+  async deleteExampleData(_args: Record<string, never> = {}) {
+    const db = store();
+    const exampleProjectIds = new Set(db.projects.filter((p) => p.isExample).map((p) => p.id));
+    const exampleJobIds = new Set(db.jobs.filter((j) => j.isExample).map((j) => j.id));
+    const oldKeys = [
+      ...db.attachments.filter((a) => exampleProjectIds.has(a.projectId)).map((a) => a.blobKey),
+      ...db.benchmarks.filter((b) => exampleProjectIds.has(b.projectId)).map((b) => b.photoBlobKey),
+      ...db.library.filter((l) => l.isExample).map((l) => l.blobKey),
+    ];
+    let deleted = 0;
+    await commitStaged({
+      oldKeys,
+      work: () => {
+        const drop = <T extends { isExample?: boolean }>(rows: T[]) => {
+          const kept = rows.filter((r) => !r.isExample);
+          deleted += rows.length - kept.length;
+          return kept;
+        };
+        db.projects = drop(db.projects);
+        db.clients = drop(db.clients);
+        db.notes = drop(db.notes);
+        db.tasks = drop(db.tasks);
+        db.calculations = drop(db.calculations);
+        db.jobs = drop(db.jobs);
+        db.equipment = drop(db.equipment);
+        db.library = drop(db.library);
+        db.points = db.points.filter((pt) => !exampleProjectIds.has(pt.projectId));
+        db.attachments = db.attachments.filter((a) => !exampleProjectIds.has(a.projectId));
+        db.benchmarks = db.benchmarks.filter((b) => !exampleProjectIds.has(b.projectId));
+        db.projectEvents = db.projectEvents.filter((e) => !exampleProjectIds.has(e.projectId));
+        db.expenses = (db.expenses ?? []).filter((e) => !exampleProjectIds.has(e.projectId));
+        db.quantityItems = db.quantityItems.filter((q) => !exampleJobIds.has(q.jobId));
+        // Real rows that pointed at an example project keep their data.
+        for (const rows of [db.notes, db.tasks, db.jobs, db.calculations, db.siteNotes]) {
+          for (const r of rows) if (r.projectId !== null && exampleProjectIds.has(r.projectId)) r.projectId = null;
+        }
+      },
+    });
+    return { deleted };
   },
 
   // ---------- quantities ----------

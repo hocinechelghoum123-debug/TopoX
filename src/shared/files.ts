@@ -1,14 +1,20 @@
 // Client-side upload preparation: images are downscaled/recompressed
-// on-device (phone photos are huge), other files pass through as-is.
-// The local data layer enforces the 8 MB ceiling again.
+// on-device (phone photos are huge), other files pass through as-is
+// and are stored as Blobs in IndexedDB on the phone — never uploaded
+// to a server. The old artificial 8 MB ceiling is gone: the safety
+// ceiling is 100 MB per file (aligned with the CAD reader), and the
+// real limit is the device storage quota the browser reports.
 
 import { bytesToBase64 } from "./base64";
 
-export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 
 export interface PreparedUpload {
   name: string;
   mimeType: string;
+  /** Direct Blob for IndexedDB (no base64 copy in memory). */
+  blob: Blob;
+  /** Legacy generated-file path; empty for picked files. */
   dataBase64: string;
   sizeBytes: number;
 }
@@ -53,14 +59,14 @@ export async function prepareUpload(file: File): Promise<PreparedUpload> {
   }
   if (blob.size === 0) throw new Error("الملف فارغ.");
   if (blob.size > MAX_UPLOAD_BYTES) {
-    throw new Error("الملف كبير جداً (الحد 8 MB). صغّر الصورة أو قسّم الملف ثم حاول مرة أخرى.");
+    throw new Error("الملف أكبر من حد الأمان (100 MB للملف). قسّم الملف أو احفظه في ملفات هاتفك مباشرة.");
   }
-  const bytes = new Uint8Array(await blob.arrayBuffer());
   return {
     name: name.slice(0, 200),
     mimeType,
-    dataBase64: bytesToBase64(bytes),
-    sizeBytes: bytes.length,
+    blob,
+    dataBase64: "",
+    sizeBytes: blob.size,
   };
 }
 
@@ -73,7 +79,78 @@ export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined) return "";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export interface DeviceStorageEstimate {
+  usageBytes: number | null;
+  quotaBytes: number | null;
+  freeBytes: number | null;
+  persisted: boolean | null;
+}
+
+/** Real browser-reported storage quota for this app on this phone
+ *  (navigator.storage.estimate). Nulls when the browser won't say —
+ *  the UI must then say so instead of inventing a number. */
+export async function estimateDeviceStorage(): Promise<DeviceStorageEstimate> {
+  try {
+    const storage = navigator.storage;
+    if (!storage?.estimate) return { usageBytes: null, quotaBytes: null, freeBytes: null, persisted: null };
+    const [estimate, persisted] = await Promise.all([
+      storage.estimate(),
+      storage.persisted ? storage.persisted().catch(() => null) : Promise.resolve(null),
+    ]);
+    const usage = typeof estimate.usage === "number" ? estimate.usage : null;
+    const quota = typeof estimate.quota === "number" ? estimate.quota : null;
+    return {
+      usageBytes: usage,
+      quotaBytes: quota,
+      freeBytes: usage !== null && quota !== null ? Math.max(0, quota - usage) : null,
+      persisted,
+    };
+  } catch {
+    return { usageBytes: null, quotaBytes: null, freeBytes: null, persisted: null };
+  }
+}
+
+/** Ask the browser to keep TOPOX storage persistent (best effort;
+ *  the browser decides, often based on installation/engagement). */
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    return (await navigator.storage?.persist?.()) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+export type SaveToPhoneMethod = "share" | "download";
+
+/** Save a Blob into the phone's Files/Downloads: the system share
+ *  sheet when file sharing is available (iOS: «Save to Files»),
+ *  otherwise a normal browser download. Nothing leaves the device
+ *  unless the user picks a destination in the share sheet. */
+export async function saveBlobToPhone(
+  blob: Blob, filename: string,
+): Promise<SaveToPhoneMethod> {
+  const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
+  const nav = navigator as Navigator & {
+    canShare?: (data: { files: File[] }) => boolean;
+    share?: (data: { files: File[]; title?: string }) => Promise<void>;
+  };
+  if (nav.canShare?.({ files: [file] }) && nav.share) {
+    await nav.share({ files: [file], title: filename });
+    return "share";
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return "download";
 }
 
 /** Library folder/kind guessed from a file name + mime type. */

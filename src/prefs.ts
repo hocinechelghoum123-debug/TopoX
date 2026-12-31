@@ -75,3 +75,78 @@ export function downloadBackup(state: State, prefs: Prefs): void {
     "application/json;charset=utf-8",
   );
 }
+
+/** Full backup ZIP for saving on the phone (Files/Downloads or the
+ *  share sheet): the JSON backup PLUS every stored file's bytes —
+ *  project attachments, library files, benchmark/site photos, audio
+ *  and the company logo — with a manifest. Built entirely on-device;
+ *  nothing is uploaded anywhere. Files whose bytes are missing on
+ *  this device are listed in the manifest instead of failing. */
+export async function buildFullBackupZip(
+  state: State, prefs: Prefs,
+): Promise<{ blob: Blob; fileCount: number; missingCount: number }> {
+  const { zipBlob, safeZipEntryName } = await import("./export/zip");
+  const entries: { name: string; blob: Blob }[] = [];
+  const manifest: { path: string; name: string; sizeBytes: number; kind: string }[] = [];
+  const missing: string[] = [];
+  const projectName = (id: number) =>
+    state.projects.find((p) => p.id === id)?.name ?? `project-${id}`;
+
+  const add = async (path: string, url: string | null, kind: string) => {
+    if (!url) { missing.push(path); return; }
+    try {
+      const blob = await (await fetch(url)).blob();
+      const safe = safeZipEntryName(path);
+      entries.push({ name: safe, blob });
+      manifest.push({ path: safe, name: path, sizeBytes: blob.size, kind });
+    } catch {
+      missing.push(path);
+    }
+  };
+
+  for (const a of state.attachments) {
+    await add(`attachments/${projectName(a.projectId)}/${a.id}-${a.name}`, a.url, "attachment");
+  }
+  for (const l of state.library) {
+    if (l.deletedAt || !l.hasFile) continue;
+    await add(`library/${l.folder}/${l.id}-${l.name}`, l.url, "library");
+  }
+  for (const b of state.benchmarks ?? []) {
+    if (b.photoUrl) await add(`benchmarks/${projectName(b.projectId)}/${b.id}-${b.photoName || b.name}`, b.photoUrl, "benchmark-photo");
+  }
+  for (const n of state.siteNotes ?? []) {
+    if (n.photoUrl) await add(`site-notes/${n.id}-${n.photoName || n.title}`, n.photoUrl, "site-photo");
+    if (n.audioUrl) await add(`site-notes/${n.id}-${n.audioName || `${n.title}.audio`}`, n.audioUrl, "site-audio");
+  }
+  if (state.settings.companyLogoUrl) {
+    await add("company/logo", state.settings.companyLogoUrl, "company-logo");
+  }
+
+  const payload = { ...buildBackupPayload(state, prefs), fileBytesIncluded: true };
+  entries.unshift({
+    name: "topox-backup.json",
+    blob: new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
+  });
+  entries.push({
+    name: "manifest.json",
+    blob: new Blob([JSON.stringify({
+      app: "TOPOX",
+      exportedAt: new Date().toISOString(),
+      note: "Full backup: topox-backup.json (data) + attachments/library/photos/audio file bytes. Keep this ZIP in your phone Files/Downloads or your own storage. No server was involved.",
+      files: manifest,
+      missing,
+    }, null, 2)], { type: "application/json" }),
+  });
+  const blob = await zipBlob(entries);
+  return { blob, fileCount: manifest.length, missingCount: missing.length };
+}
+
+/** Build the full ZIP and save it to the phone via share/download. */
+export async function saveFullBackupToPhone(
+  state: State, prefs: Prefs,
+): Promise<{ method: "share" | "download"; fileCount: number; missingCount: number; sizeBytes: number }> {
+  const { saveBlobToPhone } = await import("./shared/files");
+  const { blob, fileCount, missingCount } = await buildFullBackupZip(state, prefs);
+  const method = await saveBlobToPhone(blob, `topox-full-backup-${todayStr()}.zip`);
+  return { method, fileCount, missingCount, sizeBytes: blob.size };
+}

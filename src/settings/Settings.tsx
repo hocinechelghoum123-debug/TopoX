@@ -23,12 +23,15 @@ import {
   Card, ErrorText, Field, GhostButton, ResultRow,
   ScreenHeader, SearchBox, inputClass,
 } from "../ui";
-import { BACKUP_FILE_BYTES_WARNING, downloadBackup, usePrefs } from "../prefs";
+import { BACKUP_FILE_BYTES_WARNING, downloadBackup, saveFullBackupToPhone, usePrefs } from "../prefs";
+import { StorageQuotaLine } from "../shared/StorageQuota";
+import { formatBytes } from "../shared/files";
 import { prepareUpload } from "../shared/files";
 import { L, useTri } from "../field/tri";
 import { statusLabel } from "../Subscription";
 import { TopoxWordmark } from "../brand/Logo";
 import { loadLocalProfile } from "../account/localProfile";
+import { PRICING } from "../pricing";
 import { SettingsFooterArt, SurveyGlyph, type SurveyGlyphKind } from "../HomeArt";
 
 function Segmented<T extends string>({
@@ -227,6 +230,44 @@ export function SettingsScreen({
     downloadBackup(state, prefs);
     markBackup.mutate();
   };
+  const [zipBusy, setZipBusy] = useState(false);
+  const [zipMsg, setZipMsg] = useState("");
+  const doFullBackupZip = async () => {
+    setZipBusy(true);
+    setZipMsg("");
+    try {
+      const result = await saveFullBackupToPhone(state, prefs);
+      markBackup.mutate();
+      setZipMsg(t3(L(
+        `حُفظت النسخة الكاملة ZIP (${formatBytes(result.sizeBytes)}، ${result.fileCount} ملفاً مع المرفقات) على هاتفك${result.method === "share" ? " عبر قائمة المشاركة — اختر «حفظ في الملفات»" : " في التنزيلات"}.${result.missingCount ? ` تنبيه: ${result.missingCount} ملفاً مفقوداً على هذا الجهاز ذُكر في manifest.json.` : ""}`,
+        `Sauvegarde complète ZIP enregistrée sur votre téléphone (${formatBytes(result.sizeBytes)}, ${result.fileCount} fichiers avec pièces jointes)${result.method === "share" ? " via le partage — choisissez « Enregistrer dans Fichiers »" : " dans les téléchargements"}.${result.missingCount ? ` Attention : ${result.missingCount} fichier(s) manquant(s) sur cet appareil, listés dans manifest.json.` : ""}`,
+        `Full ZIP backup saved to your phone (${formatBytes(result.sizeBytes)}, ${result.fileCount} files including attachments)${result.method === "share" ? " via the share sheet — choose “Save to Files”" : " in Downloads"}.${result.missingCount ? ` Note: ${result.missingCount} file(s) missing on this device are listed in manifest.json.` : ""}`,
+      )));
+    } catch (e) {
+      setZipMsg(e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+        ? e.message
+        : t3(L("تعذّر إنشاء نسخة ZIP الكاملة. تحقق من مساحة هاتفك ثم حاول مرة أخرى.",
+               "Impossible de créer la sauvegarde ZIP complète. Vérifiez l'espace de votre téléphone puis réessayez.",
+               "Could not create the full ZIP backup. Check your phone storage and try again.")));
+    } finally {
+      setZipBusy(false);
+    }
+  };
+  const fullBackupButton = (
+    <button
+      type="button"
+      disabled={zipBusy}
+      onClick={() => void doFullBackupZip()}
+      className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-[var(--navy)] px-4 font-bold text-[var(--on-navy)] active:scale-[0.98] disabled:opacity-50"
+    >
+      <Download size={18} aria-hidden />
+      {zipBusy
+        ? t3(L("جارٍ تجهيز ZIP…", "Préparation du ZIP…", "Preparing ZIP…"))
+        : t3(L("حفظ على الهاتف — نسخة كاملة ZIP مع المرفقات",
+               "Enregistrer sur le téléphone — ZIP complet avec pièces jointes",
+               "Save to phone — full ZIP backup with attachments"))}
+    </button>
+  );
 
   const readRestoreFile = async (file: File) => {
     setRestoreMsg("");
@@ -740,9 +781,19 @@ export function SettingsScreen({
             <AlertTriangle size={18} aria-hidden className="mt-0.5 shrink-0 text-[var(--danger)]" />
             <span>{t3(BACKUP_FILE_BYTES_WARNING)}</span>
           </p>
+          {fullBackupButton}
+          <p data-hint className="text-sm leading-relaxed text-[var(--dim)]">
+            {t3(L(
+              "ZIP الكامل يُحفظ في ملفات/تنزيلات هاتفك ويشمل المرفقات وملفات المكتبة والصور والتسجيلات. JSON وحده للبيانات فقط. لا يُرفع شيء إلى خادم.",
+              "Le ZIP complet va dans les Fichiers/Téléchargements de votre téléphone et inclut pièces jointes, bibliothèque, photos et audios. Le JSON seul ne contient que les données. Rien n'est envoyé à un serveur.",
+              "The full ZIP lands in your phone Files/Downloads and includes attachments, library files, photos and audio. JSON alone is data only. Nothing is uploaded to a server.",
+            ))}
+          </p>
+          <StorageQuotaLine className="text-sm font-semibold leading-relaxed text-[var(--dim)]" />
+          {zipMsg && <p role="status" className="text-sm font-semibold">{zipMsg}</p>}
           <div className="grid grid-cols-2 gap-2">
             <GhostButton onClick={doBackup}>
-              <Download size={18} aria-hidden /> {t("انسخ الآن")}
+              <Download size={18} aria-hidden /> {t("انسخ الآن")} JSON
             </GhostButton>
             <GhostButton onClick={() => fileRef.current?.click()}>
               <Upload size={18} aria-hidden /> {t("استعادة من ملف")}
@@ -879,7 +930,7 @@ export function SettingsScreen({
               <dt className="font-semibold text-[var(--dim)]">
                 {t3(L("الاشتراك الشهري", "Abonnement mensuel", "Monthly subscription"))}
               </dt>
-              <dd className="num mt-0.5 font-bold">500 DA</dd>
+              <dd className="num mt-0.5 font-bold">{PRICING.proMonthlyDA} DA</dd>
             </div>
             <div className="rounded-2xl bg-[var(--surface-alt)] p-3 ring-1 ring-[var(--border)]">
               <dt className="font-semibold text-[var(--dim)]">
@@ -892,6 +943,13 @@ export function SettingsScreen({
               </dd>
             </div>
           </dl>
+          <p className="mt-3 text-sm font-semibold leading-relaxed text-[var(--dim)]">
+            {t3(L(
+              `الأسعار المخططة (الدفع قريباً، لا خصم الآن): Pro ${PRICING.proMonthlyDA} دج/شهر أو ${PRICING.proYearlyDA} دج/سنة بعد تجربة ${PRICING.trialDays} أيام — Business ${PRICING.businessMonthlyPerUserDA} دج/مستخدم/شهر أو ${PRICING.businessYearlyPerUserDA} دج/مستخدم/سنة.`,
+              `Tarifs prévus (paiement bientôt, aucun prélèvement) : Pro ${PRICING.proMonthlyDA} DA/mois ou ${PRICING.proYearlyDA} DA/an après ${PRICING.trialDays} jours d'essai — Business ${PRICING.businessMonthlyPerUserDA} DA/utilisateur/mois ou ${PRICING.businessYearlyPerUserDA} DA/utilisateur/an.`,
+              `Planned prices (payment coming soon, nothing charged now): Pro ${PRICING.proMonthlyDA} DA/month or ${PRICING.proYearlyDA} DA/year after a ${PRICING.trialDays}-day trial — Business ${PRICING.businessMonthlyPerUserDA} DA/user/month or ${PRICING.businessYearlyPerUserDA} DA/user/year.`,
+            ))}
+          </p>
         </section>
 
         {/* Daily reminders */}
@@ -994,6 +1052,9 @@ export function SettingsScreen({
             <AlertTriangle size={18} aria-hidden className="mt-0.5 shrink-0 text-[var(--danger)]" />
             <span>{t3(BACKUP_FILE_BYTES_WARNING)}</span>
           </p>
+          {!locked && <div className="mt-3">{fullBackupButton}</div>}
+          <StorageQuotaLine className="mt-2 text-sm font-semibold leading-relaxed text-[var(--dim)]" />
+          {zipMsg && <p role="status" className="mt-2 text-sm font-semibold">{zipMsg}</p>}
           {restoreInfo && (
             <div className="mt-3 rounded-xl bg-[var(--accent)]/15 p-3 ring-1 ring-[var(--accent)]/50">
               <p className="flex items-start gap-2 font-semibold">

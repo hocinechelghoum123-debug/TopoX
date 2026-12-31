@@ -11,7 +11,6 @@ const FR_BASE: Record<string, string> = {
   "وصول سريع": "Accès rapide",
   "مشاريع حديثة": "Projets récents",
   "مساء الخير": "Bonsoir",
-  "يا حسين": "Hocine",
   "المدية": "Médéa",
   "مسّاحي": "TopoPro",
   "حقيبة المساح": "Calculs topographiques",
@@ -24,7 +23,6 @@ const FR_BASE: Record<string, string> = {
   "المخزون ومواعيد المعايرة": "Stock et dates d'étalonnage",
   "قراءة DXF": "Lire un DXF",
   "مخططات AutoCAD وCovadis": "Plans AutoCAD et Covadis",
-  "مشاريعك ومخططاتك في مكان واحد": "Vos projets et plans en un seul endroit",
   "المساعدة": "Aide",
   "إحداثيات · منسوب · زاوية": "Coordonnées · Cote · Angle",
   "ملاحظاتك ومهامك في مكان واحد": "Vos notes et tâches en un seul endroit",
@@ -33,8 +31,8 @@ const FR_BASE: Record<string, string> = {
   "كيف تستعمل مسّاحي؟": "Comment utiliser TopoPro ?",
   "ابدأ بمشروع جديد، أضف نقاط الرفع E/N/Z، ثم صدّرها CSV أو DXF.":
     "Créez un projet, ajoutez les points levés E/N/Z, puis exportez-les en CSV ou DXF.",
-  "14 حاسبة طبوغرافية: مسافة واتجاه، تقاطعات، محطة حرة، Bowditch، غرس، منحنيات وUTM. النتائج تُحفظ في التقارير.":
-    "14 calculs topographiques : distance et gisement, intersections, station libre, Bowditch, implantation, courbes et UTM. Les résultats sont enregistrés dans les rapports.",
+  "33 حاسبة طبوغرافية: مسافة واتجاه، تقاطعات، محطة حرة، Bowditch، غرس، منحنيات وUTM. النتائج تُحفظ في التقارير.":
+    "33 calculs topographiques : distance et gisement, intersections, station libre, Bowditch, implantation, courbes et UTM. Les résultats sont enregistrés dans les rapports.",
   "افتح ملف DXF من AutoCAD أو Covadis: معاينة وطبقات وقياس على المخطط واستخراج النقاط إلى مشروع.":
     "Ouvrez un DXF d'AutoCAD ou Covadis : aperçu, calques, mesure sur le plan et extraction des points vers un projet.",
   "ملاحظات ميدانية ومهامك اليومية مرتبطة بمشاريعك.":
@@ -587,7 +585,6 @@ const FR_BASE: Record<string, string> = {
   "مجاني": "Gratuit",
   "متوفر": "Inclus",
   "غير متوفر": "Non inclus",
-  "الحاسبات الطبوغرافية الست": "Les 6 calculs topographiques",
   "المشاريع والنقاط": "Projets et points",
   "مشروع واحد": "1 projet",
   "غير محدودة": "Illimités",
@@ -645,7 +642,6 @@ const FR_BASE: Record<string, string> = {
   "الخطة المجانية (معاينة): مشروع واحد جديد، ومشاريعك الحالية كلها تبقى متاحة.":
     "Formule gratuite (aperçu) : un seul nouveau projet, et tous vos projets actuels restent accessibles.",
   "تنزيل التقرير": "Télécharger le rapport",
-  "الحاسبات الطبوغرافية (14 حاسبة)": "Les 14 calculs topographiques",
   "تصدير النقاط DXF": "Exporter les points en DXF",
 
   // COGO calculators
@@ -1333,9 +1329,9 @@ export const FR: Record<string, string> = {
   "إضافة صورة / ملف": "Ajouter photo / fichier",
   "إضافة مرفق إلى المشروع": "Ajouter une pièce jointe au projet",
   "جارٍ الرفع…": "Envoi en cours…",
-  "صور الموقع والمخططات والمستندات تُحفظ داخل التطبيق (الحد 8 MB للملف، والصور تُصغّر تلقائياً).": "Photos du site, plans et documents sont conservés dans l'application (8 Mo max par fichier, photos réduites automatiquement).",
+  "صور الموقع والمخططات والمستندات تُحفظ على هاتفك داخل التطبيق (حد الأمان 100 MB للملف حسب مساحة جهازك، والصور تُصغّر تلقائياً، ولا يُرفع شيء إلى خادم).": "Photos du site, plans et documents sont conservés sur votre téléphone, dans l'app (limite de sécurité 100 MB par fichier selon l'espace de l'appareil ; photos réduites automatiquement ; rien n'est envoyé à un serveur).",
   "لا مرفقات بعد. أضف صورة للموقع أو مخططاً أو مستنداً لهذا المشروع.": "Aucune pièce jointe. Ajoutez une photo du site, un plan ou un document pour ce projet.",
-  "تعذّر رفع المرفق. تحقق من الاتصال وحجم الملف (الحد 8 MB) ثم حاول مرة أخرى.": "Échec de l'envoi de la pièce jointe. Vérifiez la connexion et la taille (8 Mo max), puis réessayez.",
+  "تعذّر حفظ المرفق على هاتفك. تحقق من مساحة الجهاز وحجم الملف (حد الأمان 100 MB) ثم حاول مرة أخرى.": "Impossible d'enregistrer la pièce jointe sur votre téléphone. Vérifiez l'espace de l'appareil et la taille (limite de sécurité 100 MB), puis réessayez.",
   "تعذّر حذف المرفق، حاول مرة أخرى.": "Échec de la suppression de la pièce jointe, réessayez.",
   "فتح مرفق": "Ouvrir la pièce jointe",
   "حذف مرفق": "Supprimer la pièce jointe",
@@ -1372,12 +1368,11 @@ export const FR: Record<string, string> = {
   "رفع ملف إلى المكتبة": "Envoyer un fichier dans la bibliothèque",
   "تنزيل الملف": "Télécharger le fichier",
   "تنزيل ملف": "Télécharger le fichier",
-  "الملفات المرفوعة تُحفظ داخل التطبيق ويمكن تنزيلها في أي وقت (الحد 8 MB للملف).": "Les fichiers envoyés sont conservés dans l'application et téléchargeables à tout moment (8 Mo max par fichier).",
   "ارفع ملفاً حقيقياً (DXF، PDF، صورة…) أو أضف سجلاً برابط خارجي.": "Envoyez un vrai fichier (DXF, PDF, photo…) ou ajoutez un enregistrement avec un lien externe.",
-  "تعذّر رفع الملف. تحقق من الاتصال وحجم الملف (الحد 8 MB) ثم حاول مرة أخرى.": "Échec de l'envoi du fichier. Vérifiez la connexion et la taille (8 Mo max), puis réessayez.",
+  "تعذّر حفظ الملف على هاتفك. تحقق من مساحة الجهاز وحجم الملف (حد الأمان 100 MB) ثم حاول مرة أخرى.": "Impossible d'enregistrer le fichier sur votre téléphone. Vérifiez l'espace de l'appareil et la taille (limite de sécurité 100 MB), puis réessayez.",
   "حُوّل الملف على جهازك وفُتح مباشرة في القارئ. نزّل نسخة DXF أو احفظ الملف نفسه في المكتبة.": "Le fichier a été converti sur votre appareil et ouvert directement dans le lecteur. Téléchargez le DXF ou enregistrez le fichier lui-même dans la bibliothèque.",
   "في المشاريع والعملاء والملاحظات والمعدات والمكتبة والتقارير": "Dans les projets, clients, notes, équipements, bibliothèque et rapports",
-  "الملف كبير جداً (الحد 8 MB). صغّر الصورة أو قسّم الملف ثم حاول مرة أخرى.": "Fichier trop volumineux (8 Mo max). Réduisez la photo ou divisez le fichier, puis réessayez.",
+  "الملف أكبر من حد الأمان (100 MB للملف). قسّم الملف أو احفظه في ملفات هاتفك مباشرة.": "Fichier au-delà de la limite de sécurité de 100 MB par fichier. Divisez-le ou enregistrez-le directement dans les fichiers de votre téléphone.",
   "الملف فارغ.": "Le fichier est vide.",
   // Large DWG/DXF handling (100 MB limit, >50 MB warning, progress)
   "يدعم DXF نصياً (ASCII) وDWG من R13 إلى 2018 حتى 100 MB: بلوكات، منحنيات، تظليل، أبعاد، نصوص ونقاط. التحويل على جهازك فقط.":
@@ -1407,8 +1402,8 @@ export const FR: Record<string, string> = {
     "Fichier volumineux : seuls les {shown} premiers éléments sur {total} sont affichés pour protéger les performances, mais les points et le résumé des calques sont extraits de tout le fichier.",
   "جُمعت أول {cap} نقطة فقط؛ بقي {rest} نقطة لم تُجمع.":
     "Seuls les {cap} premiers points ont été collectés ; {rest} points ne l'ont pas été.",
-  "نسخة DXF المحوّلة {size} MB — أكبر من حد المكتبة (8 MB). نزّلها بزر «تنزيل DXF» بدلاً من حفظها هنا.":
-    "Le DXF converti fait {size} Mo — plus que la limite de la bibliothèque (8 Mo). Téléchargez-le avec le bouton « Télécharger DXF » au lieu de l'enregistrer ici.",  // Silent-blank DWG fix: engine status + display diagnostic
+  "نسخة DXF المحوّلة {size} MB — أكبر من حد الأمان للمكتبة (100 MB). نزّلها بزر «تنزيل DXF» إلى ملفات هاتفك بدلاً من حفظها هنا.":
+    "Le DXF converti fait {size} Mo — plus que la limite de sécurité de la bibliothèque (100 MB). Téléchargez-le avec le bouton « Télécharger DXF » dans les fichiers de votre téléphone au lieu de l'enregistrer ici.",  // Silent-blank DWG fix: engine status + display diagnostic
   "طال تحويل هذا الملف أكثر من اللازم فأُوقف. جرّب تصغيره في AutoCAD أو Covadis (PURGE ثم AUDIT) أو حفظه بصيغة DXF، ثم حاول مرة أخرى.": "La conversion de ce fichier a pris trop de temps et a été arrêtée. Réduisez-le dans AutoCAD ou Covadis (PURGE puis AUDIT) ou enregistrez-le en DXF, puis réessayez.",
   "حدث خطأ غير متوقع أثناء فتح الملف. حاول مرة أخرى، أو احفظ الملف بصيغة DXF من AutoCAD أو Covadis.": "Une erreur inattendue s'est produite à l'ouverture du fichier. Réessayez, ou enregistrez le fichier en DXF depuis AutoCAD ou Covadis.",
   "محرّك تحويل DWG جاهز": "Moteur de conversion DWG prêt",

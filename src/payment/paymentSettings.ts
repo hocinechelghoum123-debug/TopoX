@@ -15,12 +15,13 @@
 //    from their own mail app — nothing is sent automatically.
 
 import type { KeyValueStorage } from "../account/localProfile";
+import { PRICING } from "../pricing";
 
 export const PAYMENT_SETTINGS_KEY = "topox-payment-settings-v1";
 export const PAYMENT_REQUEST_KEY = "topox-payment-request-v1";
 
 /** Pro monthly test price shown for the BaridiMob/CCP method. */
-export const BARIDIMOB_AMOUNT_DA = 500;
+export const BARIDIMOB_AMOUNT_DA = PRICING.proMonthlyDA;
 /** Proof files are kept on-device; keep them small enough for localStorage. */
 export const MAX_PROOF_BYTES = 1_500_000;
 

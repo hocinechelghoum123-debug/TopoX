@@ -10,6 +10,7 @@ import { SurveyGlyph } from "../HomeArt";
 import { FIELDS, useInvalidate } from "../shared/state";
 import type { Route } from "../shared/route";
 import { formatBytes, guessLibraryFolder, prepareUpload } from "../shared/files";
+import { StorageQuotaLine } from "../shared/StorageQuota";
 import { L, useTri } from "../field/tri";
 
 function LibraryForm({
@@ -106,7 +107,7 @@ export function LibraryScreen({ state, go }: { state: State; go: (r: Route) => v
     onError: (e) => setUploadError(
       e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
         ? t(e.message)
-        : t("تعذّر رفع الملف. تحقق من الاتصال وحجم الملف (الحد 8 MB) ثم حاول مرة أخرى.")),
+        : t("تعذّر حفظ الملف على هاتفك. تحقق من مساحة الجهاز وحجم الملف (حد الأمان 100 MB) ثم حاول مرة أخرى.")),
     onSettled: () => setUploading(false),
   });
   const trash = useMutation({
@@ -205,11 +206,18 @@ export function LibraryScreen({ state, go }: { state: State; go: (r: Route) => v
             <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${Math.max(usagePct, active.length ? 3 : 0)}%` }} />
           </div>
           <p className="mt-1 text-xs text-[var(--dim)]">
-            {t("الملفات المرفوعة تُحفظ داخل التطبيق ويمكن تنزيلها في أي وقت (الحد 8 MB للملف).")}
+            {t3(L(
+              "الملفات تُحفظ على هاتفك داخل التطبيق ويمكن تنزيلها في أي وقت. حد الأمان 100 MB للملف الواحد، والحد الحقيقي مساحة جهازك — لا يُرفع شيء إلى خادم.",
+              "Les fichiers sont conservés sur votre téléphone, dans l'app, téléchargeables à tout moment. Limite de sécurité : 100 MB par fichier ; la vraie limite est l'espace de votre appareil — rien n'est envoyé à un serveur.",
+              "Files are stored on your phone inside the app and can be downloaded any time. Safety ceiling 100 MB per file; the real limit is your device space — nothing is uploaded to a server.",
+            ))}
           </p>
           <label className="mt-3 flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 font-bold text-[var(--on-accent)] active:scale-[0.98]">
             <Upload size={19} aria-hidden />
             {uploading ? t("جارٍ الرفع…") : t("رفع ملف إلى المكتبة")}
+            <span className="num rounded-full bg-black/15 px-2 py-0.5 text-xs font-bold">
+              {t3(L("حتى 100 MB — حسب مساحة جهازك", "Jusqu'à 100 MB — selon votre appareil", "Up to 100 MB — device space permitting"))}
+            </span>
             <input
               type="file"
               aria-label={t("رفع ملف إلى المكتبة")}
@@ -225,6 +233,7 @@ export function LibraryScreen({ state, go }: { state: State; go: (r: Route) => v
               }}
             />
           </label>
+          <StorageQuotaLine className="mt-2 text-xs font-semibold leading-relaxed text-[var(--dim)]" />
           <ErrorText>{uploadError}</ErrorText>
         </Card>
 

@@ -124,7 +124,7 @@ describe("BaridiMob/CCP payment settings", () => {
   test("UI guards: owner-only admin, no fake activation, no network", () => {
     const panel = read("src/payment/PaymentPanel.tsx");
     const screen = read("src/Subscription.tsx");
-    expect(screen).toContain("<PaymentPanel ownerMode={!sub.previewMode} />");
+    expect(screen).toContain("{!sub.previewMode && <PaymentPanel ownerMode />}"); // hidden from visitors
     expect(panel).toContain("BaridiMob / CCP");
     expect(panel).toContain("PAYMENT_PENDING");
     expect(panel).toContain("ownerMode &&");

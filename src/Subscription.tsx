@@ -11,10 +11,12 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { useT } from "./i18n";
+import { L, useTri } from "./field/tri";
 import { fmtDA, formatDate, proFeaturesLocked, type State, type Subscription } from "./lib";
 import { Card, ErrorText, PrimaryButton, ScreenHeader } from "./ui";
 import { SubscriptionArt, SurveyGlyph } from "./HomeArt";
 import { PaymentPanel } from "./payment/PaymentPanel";
+import { PRICING, PRO_YEARLY_MONTHLY_EQUIVALENT_DA, PRO_YEARLY_SAVING_DA } from "./pricing";
 
 export { PreviewBar, SubscriptionBanner, statusLabel } from "./shared/SubscriptionBits";
 
@@ -65,6 +67,7 @@ export function SubscriptionScreen({
   lockedNotice?: boolean;
 }) {
   const { t, lang } = useT();
+  const t3 = useTri();
   const queryClient = useQueryClient();
   const sub = state.settings.subscription;
   const locked = proFeaturesLocked(sub);
@@ -96,7 +99,7 @@ export function SubscriptionScreen({
   const busy = startTrial.isPending || demoPro.isPending || cancelDemo.isPending
     || resetDemo.isPending || simulate.isPending || setPreview.isPending;
 
-  const planPrice = tier === "free" ? 0 : tier === "business" ? (plan === "monthly" ? 1500 : 12000) : plan === "monthly" ? 500 : 4000;
+  const planPrice = tier === "free" ? 0 : tier === "business" ? (plan === "monthly" ? PRICING.businessMonthlyPerUserDA : PRICING.businessYearlyPerUserDA) : plan === "monthly" ? PRICING.proMonthlyDA : PRICING.proYearlyDA;
   const trialProgress = sub.status === "trial" && sub.daysLeft !== null
     ? Math.round(((7 - sub.daysLeft) / 7) * 100)
     : sub.status === "expired" ? 100 : 0;
@@ -111,8 +114,8 @@ export function SubscriptionScreen({
       <div className="space-y-4">
         <p role="note" className="flex items-start gap-2 rounded-[var(--radius)] border-2 border-dashed border-[var(--accent)]/70 bg-[var(--accent)]/10 p-4">
           <FlaskConical size={22} aria-hidden className="mt-0.5 shrink-0 text-[var(--accent-ink)]" />
-          <span><strong className="block">{t("محاكاة فقط — الدفع غير مفعّل")}</strong>
-          <span className="text-sm leading-relaxed">{t("هذه الشاشة لمعاينة الخطط والأسعار التجريبية. لا يُخصم أي مبلغ، ولا يُفعَّل أي اشتراك حقيقي قبل موافقتك وبناء خادم التحقق.")}</span></span>
+          <span><strong className="block">{t3(L("الأسعار المخططة — الدفع قريباً", "Tarifs prévus — paiement bientôt", "Planned prices — payment coming soon"))}</strong>
+          <span className="text-sm leading-relaxed">{t3(L("هذه هي الأسعار المخططة عند إطلاق الدفع. لا يُخصم أي مبلغ الآن ولا يوجد دفع حقيقي بعد — جرّب Pro مجاناً 7 أيام.", "Ce sont les tarifs prévus au lancement du paiement. Aucun montant n'est prélevé et il n'y a pas encore de paiement réel — essayez Pro gratuitement 7 jours.", "These are the planned prices for when payment launches. Nothing is charged now and there is no real payment yet — try Pro free for 7 days."))}</span></span>
         </p>
         {lockedNotice && locked && (
           <p role="status" className="flex items-start gap-2 rounded-[var(--radius)] bg-[var(--accent)]/15 p-4 font-semibold text-[var(--accent-ink)] ring-1 ring-[var(--accent)]/50">
@@ -201,6 +204,11 @@ export function SubscriptionScreen({
             </p>
           )}
 
+          <p className="mt-3 rounded-xl bg-white/10 p-3 text-sm font-semibold leading-relaxed ring-1 ring-white/20">
+            {sub.previewMode
+              ? t3(L("أنت على الخطة المجانية: 33 حاسبة ومشروع واحد مجاناً، وPro (الدفع قريباً) يفتح DWG والتقارير والمشاريع غير المحدودة بعد تجربة مجانية 7 أيام.", "Vous êtes sur le gratuit : 33 calculs et un projet gratuits, Pro (paiement bientôt) ouvre DWG, rapports et projets illimités après 7 jours d'essai gratuit.", "You are on the free plan: 33 calculators and one project free, Pro (payment coming soon) unlocks DWG, reports and unlimited projects after a 7-day free trial."))
+              : t3(L("وضع المالك: وصول كامل لك؛ الزائر الجديد يبدأ مجاناً (33 حاسبة + مشروع واحد) ثم تجربة Pro ‏7 أيام، والدفع قريباً بالأسعار المخططة أعلاه.", "Mode propriétaire : accès complet pour vous ; le nouveau visiteur commence gratuitement (33 calculs + un projet), puis 7 jours d'essai Pro, paiement bientôt aux tarifs prévus ci-dessus.", "Owner mode: full access for you; a new visitor starts free (33 calculators + one project), then a 7-day Pro trial, with payment coming soon at the planned prices above."))}
+          </p>
           {sub.status === "free" && (
             <button
               type="button"
@@ -270,8 +278,8 @@ export function SubscriptionScreen({
           <div className="mb-3 grid gap-3 sm:grid-cols-3" role="group" aria-label={t("مقارنة الخطط الثلاث")}>
             {([
               ["free", t("مجاني"), t("للمسّاح الفردي الذي يبدأ"), 0, t("مجاناً دائماً")],
-              ["pro", "Pro", t("للمسّاح المحترف في الميدان"), plan === "monthly" ? 500 : 4000, t("الأنسب للمسّاح الفردي")],
-              ["business", "Business", t("للشركات والمكاتب والفرق"), plan === "monthly" ? 1500 : 12000, t("للفرق والشركات")],
+              ["pro", "Pro", t("للمسّاح المحترف في الميدان"), plan === "monthly" ? PRICING.proMonthlyDA : PRICING.proYearlyDA, t("الأنسب للمسّاح الفردي")],
+              ["business", "Business", t("للشركات والمكاتب والفرق"), plan === "monthly" ? PRICING.businessMonthlyPerUserDA : PRICING.businessYearlyPerUserDA, t("للفرق والشركات")],
             ] as const).map(([id, name, desc, price, badge]) => (
               <button key={id} type="button" aria-pressed={tier === id} onClick={() => setTier(id)}
                 className={`relative rounded-[var(--radius)] p-4 text-start shadow-sm ring-2 transition active:scale-[0.99] ${id === "pro" ? "bg-[var(--navy)] text-[var(--on-navy)]" : "bg-[var(--surface)]"} ${tier === id ? "ring-[var(--accent)]" : "ring-[var(--border)]"}`}>
@@ -293,7 +301,7 @@ export function SubscriptionScreen({
             >
               <span className="block font-bold">{t("الخطة الشهرية")}</span>
               <span className="num mt-1 block text-3xl font-bold">
-                {fmtDA(500, lang)}
+                {fmtDA(PRICING.proMonthlyDA, lang)}
                 <span className="text-base font-semibold text-[var(--dim)]"> / {t("شهر")}</span>
               </span>
               <span className="mt-1 block text-sm text-[var(--dim)]">
@@ -313,12 +321,12 @@ export function SubscriptionScreen({
               </span>
               <span className="block font-bold">{t("الخطة السنوية")}</span>
               <span className="num mt-1 block text-3xl font-bold text-[var(--accent)]">
-                {fmtDA(4000, lang)}
+                {fmtDA(PRICING.proYearlyDA, lang)}
                 <span className="text-base font-semibold text-[var(--on-navy)]/75"> / {t("سنة")}</span>
               </span>
               <span className="mt-1 block text-sm text-[var(--on-navy)]/80">
-                {t("يعادل تقريباً")} <span className="num font-bold">{fmtDA(333, lang)}</span> / {t("شهر")}
-                {" — "}{t("توفّر")} <span className="num font-bold">{fmtDA(2000, lang)}</span> {t("مقارنة بالشهري.")}
+                {t("يعادل تقريباً")} <span className="num font-bold">{fmtDA(PRO_YEARLY_MONTHLY_EQUIVALENT_DA, lang)}</span> / {t("شهر")}
+                {" — "}{t("توفّر")} <span className="num font-bold">{fmtDA(PRO_YEARLY_SAVING_DA, lang)}</span> {t("مقارنة بالشهري.")}
               </span>
             </button>
           </div>
@@ -360,7 +368,7 @@ export function SubscriptionScreen({
               onClick={() => setPayMessage(t("تفعيل الدفع الإلكتروني قيد التحضير — لم يتم خصم أي مبلغ. جرّب التجربة المجانية أو التفعيل التجريبي للمطور أسفله لمعاينة Pro."))}
             >
               <Lock size={19} aria-hidden />
-              {t("ادفع الآن")} — <span className="num">{fmtDA(planPrice, lang)}</span> ({t("قريباً")})
+              {t3(L("الدفع قريباً", "Paiement bientôt", "Payment coming soon"))} — <span className="num">{fmtDA(planPrice, lang)}</span>
             </PrimaryButton>
           </div>
           {payMessage && (
@@ -372,9 +380,10 @@ export function SubscriptionScreen({
 
         {/* BaridiMob/CCP manual payment + owner admin settings.
             Admin fields show only in owner mode (preview off). */}
-        <PaymentPanel ownerMode={!sub.previewMode} />
+        {!sub.previewMode && <PaymentPanel ownerMode />}
 
-        {/* Preview mode */}
+        {/* Preview mode — owner only; visitors never see test tools */}
+        {!sub.previewMode && (
         <Card>
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -412,8 +421,10 @@ export function SubscriptionScreen({
               : t("المعاينة متوقفة: أنت في وضع المالك وكل المزايا مفتوحة.")}
           </p>
         </Card>
+        )}
 
-        {/* Developer demo tools */}
+        {/* Developer demo tools — owner only */}
+        {!sub.previewMode && (
         <section className="rounded-[var(--radius)] border-2 border-dashed border-[var(--accent)]/60 bg-[var(--surface)] p-4">
           <h2 className="flex items-center gap-2 text-lg font-bold">
             <FlaskConical size={22} aria-hidden className="text-[var(--accent-ink)]" />
@@ -467,11 +478,12 @@ export function SubscriptionScreen({
             </button>
           </div>
         </section>
+        )}
       </div>
     </div>
   );
 }
 
 function planPriceFor(plan: Subscription["plan"]): number {
-  return plan === "yearly" ? 4000 : 500;
+  return plan === "yearly" ? PRICING.proYearlyDA : PRICING.proMonthlyDA;
 }

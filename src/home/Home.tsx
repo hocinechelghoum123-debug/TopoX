@@ -11,6 +11,9 @@ import type { Route } from "../shared/route";
 import { OnlineBadge } from "../shared/offline";
 import { TopoxWordmark } from "../brand/Logo";
 import { L, useTri } from "../field/tri";
+import { loadLocalProfile } from "../account/localProfile";
+import { api } from "../api";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 function TrialBadge({ state, onOpen }: { state: State; onOpen: () => void }) {
   const { t } = useT();
@@ -66,7 +69,7 @@ function HelpSheet({ onClose, go }: { onClose: () => void; go: (r: Route) => voi
     },
     {
       icon: "calculator", title: t("حقيبة المساح"),
-      body: t("14 حاسبة طبوغرافية: مسافة واتجاه، تقاطعات، محطة حرة، Bowditch، غرس، منحنيات وUTM. النتائج تُحفظ في التقارير."),
+      body: t("33 حاسبة طبوغرافية: مسافة واتجاه، تقاطعات، محطة حرة، Bowditch، غرس، منحنيات وUTM. النتائج تُحفظ في التقارير."),
       route: { kind: "calculators" },
     },
     {
@@ -125,15 +128,34 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
   const t3 = useTri();
   const [projectForm, setProjectForm] = useState<Project | "new" | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const deleteExamples = useMutation({
+    mutationFn: () => api.deleteExampleData({}),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["state"] }),
+  });
   const hour = new Date().getHours();
-  const greeting = hour >= 5 && hour < 12 ? t("صباح الخير") : t("مساء الخير");
-  const activeProjects = state.projects.filter((p) => p.status === "active").length;
-  const openTasks = state.tasks.filter((task) => !task.done).length;
+  // Generic greeting for visitors; a name appears only when the user
+  // saved a local profile on this device (never a hard-coded name).
+  const profileName = loadLocalProfile()?.name.trim().split(/\s+/)[0] ?? "";
+  const greeting = hour >= 5 && hour < 12
+    ? t3(L("صباح الخير يا مسّاح", "Bonjour, géomètre", "Good morning, surveyor"))
+    : t3(L("مساء الخير يا مسّاح", "Bonsoir, géomètre", "Good evening, surveyor"));
+  const hasExampleData = state.projects.some((p) => p.isExample)
+    || state.calculations.some((c) => c.isExample)
+    || state.notes.some((n) => n.isExample)
+    || state.tasks.some((task) => task.isExample)
+    || state.equipment.some((e) => e.isExample)
+    || state.library.some((l) => l.isExample && !l.deletedAt)
+    || state.jobs.some((j) => j.isExample);
+  const activeProjects = state.projects.filter((p) => p.status === "active" && !p.isExample).length;
+  const openTasks = state.tasks.filter((task) => !task.done && !task.isExample).length;
   const overdue = state.equipment.filter((e) => {
+    if (e.isExample) return false;
     const d = daysUntil(e.calibrationDue);
     return d !== null && d < 0;
   });
   const dueSoon = state.equipment.filter((e) => {
+    if (e.isExample) return false;
     const d = daysUntil(e.calibrationDue);
     return d !== null && d >= 0 && d <= 30;
   });
@@ -190,12 +212,12 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         <div className="mb-3 flex items-center justify-between gap-3">
           <TopoxWordmark size={34} />
           <span className="whitespace-nowrap text-[13px] font-semibold text-[var(--dim)]">
-            {formatDate(lang, todayStr())} · {t("المدية")}
+            {formatDate(lang, todayStr())}
           </span>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <h1 className="min-w-0 flex-1 basis-44 text-2xl font-bold leading-snug text-[var(--text)] sm:text-3xl">
-            {greeting}{lang !== "ar" && <span className="text-[var(--accent-ink)]">, {t("يا حسين")}</span>}
+            {greeting}{profileName && <span className="text-[var(--accent-ink)]" dir="auto">، {profileName}</span>}
           </h1>
           <div className="flex shrink-0 items-center gap-2">
             <button
@@ -218,7 +240,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
           </div>
         </div>
         <p className="mt-1 text-[15px] leading-relaxed text-[var(--dim)]">
-          {t("مشاريعك ومخططاتك في مكان واحد")}
+          {t("منصة واحدة. كل حلول المساحة.")}
         </p>
         <div
           role="group"
@@ -266,6 +288,23 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
       </header>
 
       <SubscriptionBanner state={state} onOpen={() => go({ kind: "subscription" })} />
+      {hasExampleData && (
+        <p role="note" className="mt-3 rounded-xl bg-[var(--accent)]/15 px-3 py-2 text-sm font-semibold leading-relaxed text-[var(--accent-ink)] ring-1 ring-[var(--accent)]/40">
+          {t3(L(
+            "العناصر المعلّمة «مثال تدريبي» بيانات مثال للتجربة فقط، وليست بياناتك. احذفها متى شئت ولن تعود — ولا تُحذف بياناتك الحقيقية أبداً.",
+            "Les éléments marqués « Exemple » sont des données d'exemple pour essayer, pas vos données. Supprimez-les quand vous voulez ; vos vraies données ne sont jamais supprimées.",
+            "Items marked “Example” are example data for trying out, not your data. Delete them whenever you like; your real data is never deleted.",
+          ))}
+          <button
+            type="button"
+            disabled={deleteExamples.isPending}
+            onClick={() => deleteExamples.mutate()}
+            className="mt-2 flex min-h-11 items-center rounded-full bg-[var(--surface)] px-4 font-bold text-[var(--text)] ring-1 ring-[var(--accent)]/60 active:scale-95 disabled:opacity-50"
+          >
+            {t3(L("حذف بيانات المثال والبدء فارغاً", "Supprimer les exemples et commencer à vide", "Delete example data and start clean"))}
+          </button>
+        </p>
+      )}
       <ReminderBanner state={state} go={go} />
 
       <h2 className="eyebrow mb-3 mt-6">{t("وصول سريع")}</h2>
@@ -380,7 +419,7 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <h2 className="text-lg font-bold">
             {t("مشاريع حديثة")} <span className="text-[var(--dim)]">·</span>{" "}
-            <span className="num">{state.projects.length}</span>
+            <span className="num">{realProjects}</span>
           </h2>
           <span className="flex shrink-0 gap-2">
             <button
@@ -400,6 +439,15 @@ export function Home({ state, go, onChangeLang }: { state: State; go: (r: Route)
             </button>
           </span>
         </div>
+        {realProjects === 0 && (
+          <p role="note" className="mb-3 rounded-xl bg-[var(--surface)] px-3 py-2 text-sm font-semibold leading-relaxed text-[var(--dim)] ring-1 ring-[var(--border)]">
+            {t3(L(
+              "قبل أول مشروع: بياناتك محلية على هذا الجهاز فقط والمزامنة السحابية قادمة. النسخة الاحتياطية JSON من الإعدادات تحفظ البيانات فقط ولا تشمل المرفقات ولا محتوى الملفات — احتفظ بملفاتك الأصلية منفصلة.",
+              "Avant votre premier projet : vos données sont locales sur cet appareil, la synchronisation cloud arrive. La sauvegarde JSON des paramètres ne contient que les données, ni les pièces jointes ni le contenu des fichiers — gardez vos fichiers originaux à part.",
+              "Before your first project: your data is local on this device only and cloud sync is coming. The JSON backup in Settings saves data only and does not include attachments or file contents — keep your original files separately.",
+            ))}
+          </p>
+        )}
         {locked && (
           <p className="mb-3 flex items-center gap-2 rounded-xl bg-[var(--accent)]/15 px-3 py-2 text-sm font-semibold text-[var(--accent-ink)] ring-1 ring-[var(--accent)]/40">
             <Lock size={16} aria-hidden className="shrink-0" />

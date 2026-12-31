@@ -1228,22 +1228,22 @@ export function DxfScreen({
   const saveToLibrary = useMutation({
     mutationFn: async () => {
       if (!converted) throw new Error("no converted file");
-      if (converted.dxfSize > 8 * 1024 * 1024) {
+      if (converted.dxfSize > 100 * 1024 * 1024) {
         throw new Error(tk(
-          "نسخة DXF المحوّلة {size} MB — أكبر من حد المكتبة (8 MB). نزّلها بزر «تنزيل DXF» بدلاً من حفظها هنا.",
+          "نسخة DXF المحوّلة {size} MB — أكبر من حد الأمان للمكتبة (100 MB). نزّلها بزر «تنزيل DXF» إلى ملفات هاتفك بدلاً من حفظها هنا.",
           { size: formatMb(converted.dxfSize) },
         ));
       }
       const blob = converted.dxfBlob
         ?? (converted.dxfStoredKey ? await getBlob(converted.dxfStoredKey) : null)
         ?? await downloadWorkerDxf(log);
-      const bytes = new Uint8Array(await blob.arrayBuffer());
       return api.uploadLibraryFile({
         name: converted.dxfName,
         folder: "points",
         kind: "DXF",
         mimeType: "application/dxf",
-        dataBase64: bytesToBase64(bytes),
+        blob,
+        sizeBytes: blob.size,
       });
     },
     onSuccess: (res) => {

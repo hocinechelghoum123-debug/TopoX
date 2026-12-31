@@ -483,7 +483,14 @@ async function idbTx<T>(
 }
 
 export async function putBlob(key: string, blob: Blob): Promise<void> {
-  await idbTx("readwrite", (s) => s.put(blob, key));
+  try {
+    await idbTx("readwrite", (s) => s.put(blob, key));
+  } catch (e) {
+    if (e instanceof DOMException && (e.name === "QuotaExceededError" || e.code === 22)) {
+      throw new Error("مساحة التخزين على هاتفك ممتلئة. احذف ملفات من المكتبة أو حرّر مساحة على الجهاز ثم حاول مرة أخرى.");
+    }
+    throw e;
+  }
 }
 
 /** Stored file bytes, or null when missing/unavailable. */
@@ -550,15 +557,17 @@ export async function blobUrl(key: string | null): Promise<string | null> {
   }
 }
 
-/** Upload ceiling for attachments / library files (decoded bytes). */
-export const MAX_FILE_BYTES = 8 * 1024 * 1024;
+/** Safety ceiling for attachments / library files (decoded bytes):
+ *  100 MB, aligned with the CAD reader. The real limit is the
+ *  device storage quota (see estimateDeviceStorage). */
+export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 /** Decode a base64 upload into a Blob, enforcing the size ceiling. */
 export function decodeUpload(dataBase64: string, mimeType: string): Blob {
   const clean = dataBase64.replace(/\s/g, "");
   const approx = Math.floor((clean.length * 3) / 4);
   if (approx > MAX_FILE_BYTES) {
-    throw new Error("الملف كبير جداً (الحد 8 MB). صغّر الصورة أو قسّم الملف ثم حاول مرة أخرى.");
+    throw new Error("الملف أكبر من حد الأمان (100 MB للملف). قسّم الملف أو احفظه في ملفات هاتفك مباشرة.");
   }
   let bytes: Uint8Array;
   try {
@@ -570,7 +579,7 @@ export function decodeUpload(dataBase64: string, mimeType: string): Blob {
   }
   if (bytes.length === 0) throw new Error("الملف فارغ.");
   if (bytes.length > MAX_FILE_BYTES) {
-    throw new Error("الملف كبير جداً (الحد 8 MB). صغّر الصورة أو قسّم الملف ثم حاول مرة أخرى.");
+    throw new Error("الملف أكبر من حد الأمان (100 MB للملف). قسّم الملف أو احفظه في ملفات هاتفك مباشرة.");
   }
   return new Blob([bytes.buffer as ArrayBuffer], { type: safeBlobMimeType(mimeType) });
 }

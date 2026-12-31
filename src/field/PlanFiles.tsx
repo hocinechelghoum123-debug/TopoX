@@ -324,9 +324,9 @@ export function PlanFilesScreen({
       e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
         ? e.message
         : t3(L(
-          "تعذّر الحفظ في المكتبة (الحد 8 MB للملف).",
-          "Enregistrement impossible (limite 8 Mo par fichier).",
-          "Could not save to the library (8 MB per-file limit).",
+          "تعذّر الحفظ في المكتبة على هاتفك. تحقق من مساحة الجهاز (حد الأمان 100 MB للملف).",
+          "Enregistrement impossible sur votre téléphone. Vérifiez l'espace de l'appareil (limite de sécurité 100 MB par fichier).",
+          "Could not save to the library on your phone. Check device space (100 MB per-file safety ceiling).",
         ))),
   });
 

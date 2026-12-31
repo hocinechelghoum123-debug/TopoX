@@ -82,7 +82,7 @@
   "notes": [
     {
       "id": 1,
-      "title": "ملاحظة تدريبية",
+      "title": "مثال: ملاحظة تدريبية",
       "body": "هذه ملاحظة مثال. احذفها واكتب ملاحظاتك الميدانية هنا: نقاط الارتكاز، حالة الطقس، أسماء الجيران عند التحديد (bornage).",
       "projectId": 1,
       "isExample": true,
@@ -102,7 +102,7 @@
     },
     {
       "id": 2,
-      "title": "شحن بطاريات المحطة الشاملة (station totale)",
+      "title": "مثال: شحن بطاريات المحطة الشاملة (station totale)",
       "done": true,
       "dueDate": "",
       "projectId": null,
@@ -114,7 +114,7 @@
     {
       "id": 1,
       "type": "distance-bearing",
-      "title": "المسافة والاتجاه P1 ← P2",
+      "title": "مثال: المسافة والاتجاه P1 ← P2",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -135,7 +135,7 @@
     {
       "id": 2,
       "type": "equipment-receipt",
-      "title": "وصل تسليم أجهزة",
+      "title": "مثال: وصل تسليم أجهزة",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -156,7 +156,7 @@
     {
       "id": 3,
       "type": "site-notes",
-      "title": "ملاحظات الموقع — يوم الرفع",
+      "title": "مثال: ملاحظات الموقع — يوم الرفع",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -176,7 +176,7 @@
     {
       "id": 4,
       "type": "benchmarks",
-      "title": "البنش ماركات ونقاط التحكم",
+      "title": "مثال: البنش ماركات ونقاط التحكم",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -195,7 +195,7 @@
     {
       "id": 5,
       "type": "quantities-report",
-      "title": "كميات بيت سكني — حفر وخرسانة",
+      "title": "مثال: كميات بيت سكني — حفر وخرسانة",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -219,7 +219,7 @@
     {
       "id": 6,
       "type": "survey-report",
-      "title": "تقرير رفع — موقع سكني",
+      "title": "مثال: تقرير رفع — موقع سكني",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -241,7 +241,7 @@
     {
       "id": 7,
       "type": "area-report",
-      "title": "تقرير قياس مساحة — قطعة سكنية",
+      "title": "مثال: تقرير قياس مساحة — قطعة سكنية",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -265,7 +265,7 @@
     {
       "id": 8,
       "type": "slope",
-      "title": "الميل بين منسوبين — طريق ترابي",
+      "title": "مثال: الميل بين منسوبين — طريق ترابي",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -285,7 +285,7 @@
     {
       "id": 9,
       "type": "setup-check",
-      "title": "فحص تمركز المحطة الشاملة",
+      "title": "مثال: فحص تمركز المحطة الشاملة",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -308,7 +308,7 @@
     {
       "id": 10,
       "type": "area",
-      "title": "المساحة بالإحداثيات — قطعة مستطيلة",
+      "title": "مثال: المساحة بالإحداثيات — قطعة مستطيلة",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -330,7 +330,7 @@
     {
       "id": 11,
       "type": "point-from",
-      "title": "نقطة من نقطة — غرس ركن قطعة",
+      "title": "مثال: نقطة من نقطة — غرس ركن قطعة",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -349,7 +349,7 @@
     {
       "id": 12,
       "type": "level-hi",
-      "title": "الميزانية HI — مناسيب أرضية",
+      "title": "مثال: الميزانية HI — مناسيب أرضية",
       "projectId": null,
       "schemaVersion": 1,
       "inputs": {
@@ -422,7 +422,7 @@
     {
       "id": 3,
       "category": "prism",
-      "name": "عاكس (prisme)",
+      "name": "عاكس (prisme) (مثال)",
       "model": "",
       "serial": "",
       "count": 2,
@@ -433,7 +433,7 @@
     {
       "id": 4,
       "category": "tripod",
-      "name": "حامل ثلاثي (trépied)",
+      "name": "حامل ثلاثي (trépied) (مثال)",
       "model": "",
       "serial": "",
       "count": 2,

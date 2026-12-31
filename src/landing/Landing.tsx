@@ -15,6 +15,10 @@ import {
 import { RippleCta } from "../animata/RippleCta";
 import { TopoxLogo } from "../brand/Logo";
 import type { Lang } from "../i18n";
+import { CALCULATOR_COUNT, PRICING } from "../pricing";
+
+const grouped = (n: number, sep: string) =>
+  String(n).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
 import {
   TOTAL_STATION_ACTIVE,
   TOTAL_STATION_HERO,
@@ -70,6 +74,13 @@ type Copy = {
   perYear: string;
   proNote: string;
   proPoints: string[];
+  businessName: string;
+  businessMonthly: string;
+  businessYearly: string;
+  perUser: string;
+  businessNote: string;
+  businessPoints: string[];
+  pricingNote: string;
   faqTitle: string;
   faqs: { q: string; a: string }[];
   finalTitle: string;
@@ -88,11 +99,11 @@ const COPY: Record<Lang, Copy> = {
     dir: "rtl",
     title: "TOPOX · مسّاحي — منصة واحدة. كل حلول المساحة.",
     nav: { features: "المزايا", how: "كيف يعمل", pricing: "الأسعار", faq: "الأسئلة الشائعة", open: "افتح التطبيق" },
-    heroBadge: "مصمم للطبوغراف في الميدان",
-    heroTitleA: "مخططاتك وحساباتك معك،",
-    heroTitleB: "حتى بلا تغطية",
+    heroBadge: "للطبوغراف في الجزائر — في الميدان، حتى بلا تغطية",
+    heroTitleA: "منصة واحدة.",
+    heroTitleB: "كل حلول المساحة.",
     heroBody:
-      "TOPOX · مسّاحي يجمع قارئ DWG/DXF كامل الشاشة، وحاسبات المساحة، وتسوية المضلع، والتقارير، ومشاريعك وعملاءك في تطبيق واحد يعمل على هاتفك دون إنترنت بعد أول فتح.",
+      "TOPOX · مسّاحي منصة مساحية متكاملة: قارئ DWG/DXF كامل الشاشة، و33 حاسبة مساحة، وتسوية المضلع، والتقارير، والمشاريع والعملاء — تعمل على هاتفك دون إنترنت بعد أول فتح، حتى بلا تغطية.",
     ctaTrial: "جرّب مجاناً 7 أيام",
     ctaFeatures: "اكتشف المزايا",
     heroNote: "تجربة Pro كاملة لمدة 7 أيام. بياناتك تبقى محفوظة على جهازك.",
@@ -131,7 +142,7 @@ const COPY: Record<Lang, Copy> = {
         body: "مخطط على خلفية سوداء يملأ الشاشة، تحويل DWG مباشرة على الجهاز، طبقات وقياس وأبعاد وتعليقات وتحرير، وملفات سابقة تُفتح بضغطة.",
       },
       {
-        title: "33 حاسبة مساحة",
+        title: `${CALCULATOR_COUNT} حاسبة مساحة`,
         body: "مسافة واتجاه، تقاطعات، محطة حرة، غرس، منحنيات، مناسيب، حجوم، UTM وإحداثيات، وكل نتيجة تُحفظ في التقارير.",
       },
       {
@@ -211,10 +222,10 @@ const COPY: Record<Lang, Copy> = {
     freeName: "مجاني",
     freePrice: "0 دج",
     freeNote: "للتجربة والعمل الأساسي",
-    freePoints: ["حاسبات المساحة", "مشروع واحد بنقاطه", "المفكرة والمهام والمعدات", "المكتبة"],
+    freePoints: [`${CALCULATOR_COUNT} حاسبة مساحة`, "مشروع واحد بنقاطه", "المفكرة والمهام والمعدات", "المكتبة"],
     proName: "Pro",
-    proMonthly: "500 دج",
-    proYearly: "4,000 دج",
+    proMonthly: `${grouped(PRICING.proMonthlyDA, ",")} دج`,
+    proYearly: `${grouped(PRICING.proYearlyDA, ",")} دج`,
     perMonth: "/ شهر",
     perYear: "/ سنة",
     proNote: "بعد تجربة مجانية 7 أيام",
@@ -225,6 +236,18 @@ const COPY: Record<Lang, Copy> = {
       "تصدير التقارير PDF وExcel",
       "النسخ الاحتياطي",
     ],
+    businessName: "Business",
+    businessMonthly: `${grouped(PRICING.businessMonthlyPerUserDA, ",")} دج`,
+    businessYearly: `${grouped(PRICING.businessYearlyPerUserDA, ",")} دج`,
+    perUser: "لكل مستخدم",
+    businessNote: "للشركات والمكاتب والفرق",
+    businessPoints: [
+      "كل مزايا Pro",
+      "أعضاء فريق متعددون",
+      "مشاريع مشتركة وتعاون الفريق",
+      "هوية الشركة على التقارير",
+    ],
+    pricingNote: "أسعار مخططة — الدفع قريباً: لا يُخصم أي مبلغ الآن، وتجربة Pro المجانية 7 أيام متاحة. المجاني يبقى مجانياً، وبياناتك محلية على جهازك والمزامنة السحابية قادمة.",
     faqTitle: "أسئلة شائعة",
     faqs: [
       {
@@ -237,7 +260,7 @@ const COPY: Record<Lang, Copy> = {
       },
       {
         q: "أين تُحفظ بياناتي؟",
-        a: "على جهازك: المشاريع والنقاط والملفات المحفوظة تبقى في متصفحك وتطبيقك المثبّت. صدّر نسخة احتياطية JSON من الإعدادات متى شئت لنقلها أو حفظها.",
+        a: "على جهازك فقط حالياً: المشاريع والنقاط والملفات المحفوظة تبقى في متصفحك وتطبيقك المثبّت، والمزامنة السحابية قادمة لاحقاً. صدّر نسخة احتياطية JSON من الإعدادات متى شئت — تنبيه: لا تشمل المرفقات ولا محتوى الملفات.",
       },
       {
         q: "ما اللغات المتوفرة؟",
@@ -262,11 +285,11 @@ const COPY: Record<Lang, Copy> = {
     dir: "ltr",
     title: "TOPOX · مسّاحي — Une plateforme. Toutes les solutions topographiques.",
     nav: { features: "Fonctions", how: "Comment ça marche", pricing: "Tarifs", faq: "FAQ", open: "Ouvrir l'app" },
-    heroBadge: "Conçu pour le topographe de terrain",
-    heroTitleA: "Vos plans et calculs avec vous,",
-    heroTitleB: "même sans couverture",
+    heroBadge: "Pour le topographe en Algérie — sur le terrain, même sans couverture",
+    heroTitleA: "Une plateforme.",
+    heroTitleB: "Toutes les solutions topographiques.",
     heroBody:
-      "TOPOX réunit un lecteur DWG/DXF plein écran, les calculs topographiques, la compensation de polygonale, les rapports, vos projets et vos clients dans une seule application qui fonctionne sur votre téléphone sans internet après la première ouverture.",
+      "TOPOX est la plateforme topographique complète : lecteur DWG/DXF plein écran, 33 calculs topographiques, compensation de polygonale, rapports, projets et clients — sur votre téléphone, sans internet après la première ouverture, même sans couverture.",
     ctaTrial: "Essayer gratuitement 7 jours",
     ctaFeatures: "Découvrir les fonctions",
     heroNote: "Essai Pro complet de 7 jours. Vos données restent sur votre appareil.",
@@ -305,7 +328,7 @@ const COPY: Record<Lang, Copy> = {
         body: "Plan sur fond noir plein écran, conversion DWG directe sur l'appareil, calques, mesure, cotation, annotations, édition, et fichiers récents en un toucher.",
       },
       {
-        title: "33 calculs topographiques",
+        title: `${CALCULATOR_COUNT} calculs topographiques`,
         body: "Distance et gisement, intersections, station libre, implantation, courbes, nivellement, cubatures, UTM et coordonnées, chaque résultat enregistré dans les rapports.",
       },
       {
@@ -385,10 +408,10 @@ const COPY: Record<Lang, Copy> = {
     freeName: "Gratuit",
     freePrice: "0 DA",
     freeNote: "Pour essayer et le travail de base",
-    freePoints: ["Calculs topographiques", "Un projet avec ses points", "Notes, tâches et équipements", "Bibliothèque"],
+    freePoints: [`${CALCULATOR_COUNT} calculs topographiques`, "Un projet avec ses points", "Notes, tâches et équipements", "Bibliothèque"],
     proName: "Pro",
-    proMonthly: "500 DA",
-    proYearly: "4 000 DA",
+    proMonthly: `${grouped(PRICING.proMonthlyDA, " ")} DA`,
+    proYearly: `${grouped(PRICING.proYearlyDA, " ")} DA`,
     perMonth: "/ mois",
     perYear: "/ an",
     proNote: "Après l'essai gratuit de 7 jours",
@@ -399,6 +422,18 @@ const COPY: Record<Lang, Copy> = {
       "Export des rapports PDF et Excel",
       "Sauvegarde",
     ],
+    businessName: "Business",
+    businessMonthly: `${grouped(PRICING.businessMonthlyPerUserDA, " ")} DA`,
+    businessYearly: `${grouped(PRICING.businessYearlyPerUserDA, " ")} DA`,
+    perUser: "par utilisateur",
+    businessNote: "Pour les entreprises, bureaux et équipes",
+    businessPoints: [
+      "Tout Pro",
+      "Plusieurs membres d'équipe",
+      "Projets partagés et collaboration",
+      "Identité de l'entreprise sur les rapports",
+    ],
+    pricingNote: "Tarifs prévus — paiement bientôt : aucun montant prélevé pour l'instant, essai Pro gratuit de 7 jours disponible. Le gratuit reste gratuit, vos données sont locales et la synchronisation cloud arrive.",
     faqTitle: "Questions fréquentes",
     faqs: [
       {
@@ -411,7 +446,7 @@ const COPY: Record<Lang, Copy> = {
       },
       {
         q: "Où sont conservées mes données ?",
-        a: "Sur votre appareil : projets, points et fichiers conservés restent dans votre navigateur et votre application installée. Exportez une sauvegarde JSON depuis les paramètres quand vous voulez.",
+        a: "Sur votre appareil uniquement pour l'instant : projets, points et fichiers restent dans votre navigateur et votre application installée, la synchronisation cloud arrive plus tard. Exportez une sauvegarde JSON depuis les paramètres — attention : elle n'inclut ni les pièces jointes ni le contenu des fichiers.",
       },
       {
         q: "Quelles langues sont disponibles ?",
@@ -436,11 +471,11 @@ const COPY: Record<Lang, Copy> = {
     dir: "ltr",
     title: "TOPOX · مسّاحي — One Platform. All Surveying Solutions.",
     nav: { features: "Features", how: "How it works", pricing: "Pricing", faq: "FAQ", open: "Open the app" },
-    heroBadge: "Built for the field surveyor",
-    heroTitleA: "Your drawings and calculations with you,",
-    heroTitleB: "even with no coverage",
+    heroBadge: "For surveyors in Algeria — in the field, even with no coverage",
+    heroTitleA: "One Platform.",
+    heroTitleB: "All Surveying Solutions.",
     heroBody:
-      "TOPOX brings a full-screen DWG/DXF reader, surveying calculators, traverse adjustment, reports, your projects and clients into one app that works on your phone without internet after the first open.",
+      "TOPOX is the complete surveying platform: a full-screen DWG/DXF reader, 33 surveying calculators, traverse adjustment, reports, projects and clients — on your phone, without internet after the first open, even with no coverage.",
     ctaTrial: "Try free for 7 days",
     ctaFeatures: "Explore features",
     heroNote: "Full Pro trial for 7 days. Your data stays on your device.",
@@ -479,7 +514,7 @@ const COPY: Record<Lang, Copy> = {
         body: "Drawing on a black canvas filling the screen, DWG converted directly on-device, layers, measure, dimension, annotation, editing, and recent files in one tap.",
       },
       {
-        title: "33 surveying calculators",
+        title: `${CALCULATOR_COUNT} surveying calculators`,
         body: "Distance and bearing, intersections, free station, setting out, curves, leveling, earthwork, UTM and coordinates, every result saved to reports.",
       },
       {
@@ -559,10 +594,10 @@ const COPY: Record<Lang, Copy> = {
     freeName: "Free",
     freePrice: "0 DA",
     freeNote: "For trying out and basic work",
-    freePoints: ["Surveying calculators", "One project with its points", "Notes, tasks and equipment", "Library"],
+    freePoints: [`${CALCULATOR_COUNT} surveying calculators`, "One project with its points", "Notes, tasks and equipment", "Library"],
     proName: "Pro",
-    proMonthly: "500 DA",
-    proYearly: "4,000 DA",
+    proMonthly: `${grouped(PRICING.proMonthlyDA, ",")} DA`,
+    proYearly: `${grouped(PRICING.proYearlyDA, ",")} DA`,
     perMonth: "/ month",
     perYear: "/ year",
     proNote: "After the 7-day free trial",
@@ -573,6 +608,18 @@ const COPY: Record<Lang, Copy> = {
       "PDF and Excel report export",
       "Backup",
     ],
+    businessName: "Business",
+    businessMonthly: `${grouped(PRICING.businessMonthlyPerUserDA, ",")} DA`,
+    businessYearly: `${grouped(PRICING.businessYearlyPerUserDA, ",")} DA`,
+    perUser: "per user",
+    businessNote: "For companies, offices and teams",
+    businessPoints: [
+      "Everything in Pro",
+      "Multiple team members",
+      "Shared projects and team collaboration",
+      "Company identity on reports",
+    ],
+    pricingNote: "Planned prices — payment coming soon: nothing is charged now, and the 7-day free Pro trial is available. Free stays free, your data is local on your device and cloud sync is coming.",
     faqTitle: "Frequently asked questions",
     faqs: [
       {
@@ -585,7 +632,7 @@ const COPY: Record<Lang, Copy> = {
       },
       {
         q: "Where is my data stored?",
-        a: "On your device: projects, points and kept files stay in your browser and installed app. Export a JSON backup from Settings whenever you want to move or safeguard it.",
+        a: "On your device only for now: projects, points and kept files stay in your browser and installed app, and cloud sync is coming later. Export a JSON backup from Settings whenever you want — note it does not include attachments or file contents.",
       },
       {
         q: "Which languages are available?",
@@ -1149,7 +1196,7 @@ export function Landing() {
       <section id="pricing" className="scroll-mt-24 bg-[#e9f4ec] py-16">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <SectionHead kicker={copy.pricingKicker} title={copy.pricingTitle} body={copy.pricingBody} />
-          <div className="mx-auto mt-10 grid max-w-3xl gap-5 md:grid-cols-2">
+          <div className="mx-auto mt-10 grid max-w-5xl gap-5 md:grid-cols-3">
             <article className="rounded-[28px] bg-white p-7 shadow-[0_10px_32px_rgba(11,93,59,0.08)] ring-1 ring-[#d8e6db]">
               <h3 className="text-[18px] font-extrabold text-[#33503f]">{copy.freeName}</h3>
               <p className="mt-3 text-[36px] font-extrabold leading-none text-[#10231a]">{copy.freePrice}</p>
@@ -1200,7 +1247,36 @@ export function Landing() {
                 {copy.ctaTrial}
               </a>
             </article>
+            <article className="rounded-[28px] bg-white p-7 shadow-[0_10px_32px_rgba(11,93,59,0.08)] ring-1 ring-[#d8e6db]">
+              <h3 className="text-[18px] font-extrabold text-[#33503f]">{copy.businessName}</h3>
+              <p className="mt-3 text-[36px] font-extrabold leading-none text-[#10231a]">
+                {copy.businessMonthly}
+                <span className="text-[16px] font-bold text-[#4d6357]"> {copy.perMonth} · {copy.perUser}</span>
+              </p>
+              <p className="mt-2 font-bold text-[#33503f]">
+                {copy.businessYearly}
+                <span className="text-sm font-semibold text-[#4d6357]"> {copy.perYear} · {copy.perUser}</span>
+              </p>
+              <p className="mt-1 text-sm font-semibold text-[#4d6357]">{copy.businessNote}</p>
+              <ul className="mt-6 space-y-3">
+                {copy.businessPoints.map((point) => (
+                  <li key={point} className="flex items-start gap-2.5 font-semibold text-[#33503f]">
+                    <Check size={19} aria-hidden className="mt-0.5 shrink-0 text-[#0e7a4f]" />
+                    {point}
+                  </li>
+                ))}
+              </ul>
+              <a
+                href="/"
+                className="mt-7 inline-flex min-h-12 w-full items-center justify-center rounded-full bg-white px-6 py-3 font-extrabold text-[#0b5d3b] ring-2 ring-[#0b5d3b]/30 transition hover:ring-[#0b5d3b]/60 active:scale-[0.98]"
+              >
+                {copy.nav.open}
+              </a>
+            </article>
           </div>
+          <p className="mx-auto mt-6 max-w-3xl text-center text-sm font-bold text-[#33503f]">
+            {copy.pricingNote}
+          </p>
         </div>
       </section>
 

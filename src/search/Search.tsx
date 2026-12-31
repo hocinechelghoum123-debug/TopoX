@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { CATEGORY_LABELS, FOLDER_LABELS, formatDate, formatDateTime, type State } from "../lib";
-import { EmptyState, ScreenHeader, SearchBox } from "../ui";
+import { EmptyState, ExampleBadge, ScreenHeader, SearchBox } from "../ui";
 import type { Route } from "../shared/route";
 
 export function SearchScreen({ state, go }: { state: State; go: (r: Route) => void }) {
@@ -28,7 +28,7 @@ export function SearchScreen({ state, go }: { state: State; go: (r: Route) => vo
       </section>
     ) : null;
 
-  const row = (key: string, title: string, sub: string, route: Route) => (
+  const row = (key: string, title: string, sub: string, route: Route, isExample = false) => (
     <button
       key={key}
       type="button"
@@ -36,7 +36,7 @@ export function SearchScreen({ state, go }: { state: State; go: (r: Route) => vo
       className="block w-full rounded-[var(--radius)] bg-[var(--surface)] p-4 text-start shadow-sm ring-1 ring-[var(--border)] active:scale-[0.99]"
       aria-label={t(`فتح ${title}`)}
     >
-      <span className="block font-bold leading-snug">{title}</span>
+      <span className="flex flex-wrap items-center gap-2 font-bold leading-snug">{title}{isExample && <ExampleBadge />}</span>
       {sub && <span className="block text-sm text-[var(--dim)]">{sub}</span>}
     </button>
   );
@@ -56,25 +56,25 @@ export function SearchScreen({ state, go }: { state: State; go: (r: Route) => vo
           <EmptyState title={t("لا نتائج")} body={t(`لا شيء يطابق «${q}». جرّب كلمة أقصر أو تحقق من الإملاء.`)} />
         )}
         {group(t("المشاريع"), projects.map((p) =>
-          row(`p${p.id}`, p.name, [p.commune, p.wilaya, p.client].filter(Boolean).join(" • "), { kind: "project", id: p.id }),
+          row(`p${p.id}`, p.name, [p.commune, p.wilaya, p.client].filter(Boolean).join(" • "), { kind: "project", id: p.id }, p.isExample),
         ), projects.length)}
         {group(t("العملاء"), clients.map((c) =>
-          row(`cl${c.id}`, c.name, [c.company, c.phone, c.commune, c.wilaya].filter(Boolean).join(" • "), { kind: "client", id: c.id }),
+          row(`cl${c.id}`, c.name, [c.company, c.phone, c.commune, c.wilaya].filter(Boolean).join(" • "), { kind: "client", id: c.id }, c.isExample),
         ), clients.length)}
         {group(t("الملاحظات"), notes.map((n) =>
-          row(`n${n.id}`, n.title, n.body.slice(0, 90), { kind: "notes" }),
+          row(`n${n.id}`, n.title, n.body.slice(0, 90), { kind: "notes" }, n.isExample),
         ), notes.length)}
         {group(t("المهام"), tasks.map((task) =>
-          row(`t${task.id}`, task.title, task.done ? t("منجزة") : task.dueDate ? t(`تستحق ${formatDate(lang, task.dueDate)}`) : t("مفتوحة"), { kind: "notes" }),
+          row(`t${task.id}`, task.title, task.done ? t("منجزة") : task.dueDate ? t(`تستحق ${formatDate(lang, task.dueDate)}`) : t("مفتوحة"), { kind: "notes" }, task.isExample),
         ), tasks.length)}
         {group(t("الأجهزة والمعدات"), equipment.map((e) =>
-          row(`e${e.id}`, e.name, [t(CATEGORY_LABELS[e.category]), e.model, e.serial].filter(Boolean).join(" • "), { kind: "equipment" }),
+          row(`e${e.id}`, e.name, [t(CATEGORY_LABELS[e.category]), e.model, e.serial].filter(Boolean).join(" • "), { kind: "equipment" }, e.isExample),
         ), equipment.length)}
         {group(t("المكتبة"), library.map((l) =>
-          row(`l${l.id}`, l.name, `${t(FOLDER_LABELS[l.folder])} • ${l.kind}`, { kind: "library" }),
+          row(`l${l.id}`, l.name, `${t(FOLDER_LABELS[l.folder])} • ${l.kind}`, { kind: "library" }, l.isExample),
         ), library.length)}
         {group(t("التقارير"), calcs.map((c) =>
-          row(`c${c.id}`, c.title, formatDateTime(lang, c.createdAt), { kind: "report", id: c.id }),
+          row(`c${c.id}`, c.title, formatDateTime(lang, c.createdAt), { kind: "report", id: c.id }, c.isExample),
         ), calcs.length)}
       </div>
     </div>
